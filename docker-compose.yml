@@ -21,9 +21,35 @@ services:
       retries: 5
       start_period: 20s
 
+  minio:
+    # Fork communautaire Silo : les images minio/minio ne sont plus
+    # téléchargeables anonymement sur Docker Hub ni sur Quay.
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Definir MINIO_ROOT_USER dans .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Definir MINIO_ROOT_PASSWORD dans .env}
+    ports:
+      - "127.0.0.1:${MINIO_API_PORT:?Definir MINIO_API_PORT dans .env}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:?Definir MINIO_CONSOLE_PORT dans .env}:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - mlops_net
+    healthcheck:
+      # curl est présent dans l'image (vérifié). Endpoint live MinIO/S3.
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
 volumes:
   postgres_data:
     name: postgres_data
+  minio_data:
+    name: minio_data
 
 networks:
   mlops_net:
