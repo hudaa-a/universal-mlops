@@ -1,4 +1,11 @@
-# Secrets et configuration locale. Le modèle .env.example reste versionné.
+# Secrets et configuration locale
 .env
 .env.*
 !.env.example
+
+# Python
+_pycache_/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
