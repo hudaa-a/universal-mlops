@@ -5,3 +5,6 @@ psycopg[binary]==3.3.9
 # Lit le fichier .env local au bord de l'application (tests, essai manuel).
 # get_settings() ne l'appelle pas : elle lit les variables du processus.
 python-dotenv==1.2.4
+
+# SDK officiel MinIO pour l'API S3-compatible (buckets et objets).
+minio==7.2.20

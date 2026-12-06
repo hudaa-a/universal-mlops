@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from db.config import PostgresSettings
 from db.connection import DatabaseConnectionError, connect
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -23,22 +24,25 @@ RESTART_DEADLINE_SECONDS = 60
 pytestmark = [pytest.mark.integration, pytest.mark.persistence]
 
 
-def _drop_probe() -> None:
-    with connect() as connection:
+def _drop_probe(settings: PostgresSettings) -> None:
+    with connect(settings) as connection:
         connection.execute("DROP TABLE IF EXISTS persistence_probe")
 
 
-def test_data_survives_container_restart():
+def test_data_survives_container_restart(integration_settings: PostgresSettings):
     """La ligne écrite avant restart postgres est relue ensuite.
 
-    Le context manager valide la transaction à la sortie du bloc.
-    La ligne est contrôlée avant le redémarrage, puis après.
-    Le nettoyage a lieu même si une assertion échoue.
+    integration_settings charge le fichier .env. get_settings() ne le
+    lit pas elle-même : sans cette fixture, POSTGRES_PORT est absent
+    quand le test est lancé seul. Le context manager valide la
+    transaction à la sortie du bloc. La ligne est contrôlée avant le
+    redémarrage, puis après. Le nettoyage a lieu même si une assertion
+    échoue.
     """
     created = False
     try:
         try:
-            with connect() as connection:
+            with connect(integration_settings) as connection:
                 connection.execute("DROP TABLE IF EXISTS persistence_probe")
                 connection.execute(
                     """
@@ -61,7 +65,7 @@ def test_data_survives_container_restart():
                 f"Message : {exc}"
             )
 
-        with connect() as connection:
+        with connect(integration_settings) as connection:
             before = connection.execute(
                 "SELECT id, note FROM persistence_probe WHERE id = %s",
                 (1,),
@@ -102,7 +106,7 @@ def test_data_survives_container_restart():
         after = None
         while time.monotonic() < deadline:
             try:
-                with connect() as connection:
+                with connect(integration_settings) as connection:
                     after = connection.execute(
                         "SELECT id, note FROM persistence_probe WHERE id = %s",
                         (1,),
@@ -122,7 +126,7 @@ def test_data_survives_container_restart():
     finally:
         if created:
             try:
-                _drop_probe()
+                _drop_probe(integration_settings)
             except DatabaseConnectionError as exc:
                 pytest.fail(
                     "Impossible de supprimer persistence_probe. "
