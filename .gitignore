@@ -1,0 +1,4 @@
+# Secrets et configuration locale. Le modèle .env.example reste versionné.
+.env
+.env.*
+!.env.example
