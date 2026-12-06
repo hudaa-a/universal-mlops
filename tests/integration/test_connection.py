@@ -88,8 +88,9 @@ def test_wrong_port_fails_within_five_seconds(
 ):
     """Un port local fermé lève DatabaseConnectionError en moins de 5 secondes.
 
-    Le service réel est d'abord vérifié. Le délai est imposé par le test :
-    connect() ne transmet pas connect_timeout au pilote.
+    Le service réel est d'abord vérifié. connect() transmet connect_timeout
+    au pilote, car Windows peut ignorer un port fermé au lieu de le refuser.
+    Le test vérifie que l'échec reste dans son budget de 5 secondes.
     """
     try:
         with connect(integration_settings):

@@ -8,6 +8,10 @@ from psycopg import Connection
 
 from db.config import PostgresSettings, get_settings
 
+# Sur Windows, un port local fermé peut ne jamais répondre.
+# Sans ce délai, libpq attend bien plus longtemps que le budget des tests.
+CONNECT_TIMEOUT_SECONDS = 3
+
 
 class DatabaseConnectionError(Exception):
     """La session PostgreSQL n'a pas pu être ouverte.
@@ -28,7 +32,8 @@ def connect(
     1. Résout la configuration : l'argument ``settings`` s'il est fourni,
        sinon ``get_settings()``.
     2. Ouvre la connexion avec ``autocommit`` désactivé, pour qu'une
-       transaction explicite existe.
+       transaction explicite existe. L'attente d'ouverture est limitée
+       à ``CONNECT_TIMEOUT_SECONDS`` secondes.
     3. Donne cette connexion à l'appelant. Les tests peuvent écrire
        ``conn.execute(...).fetchone()`` : ``execute`` appartient à la
        connexion psycopg 3 et renvoie un curseur, ``fetchone`` appartient
@@ -49,7 +54,10 @@ def connect(
     """
     resolved = get_settings() if settings is None else settings
     try:
-        connection = psycopg.connect(**resolved.connection_kwargs())
+        connection = psycopg.connect(
+            **resolved.connection_kwargs(),
+            connect_timeout=CONNECT_TIMEOUT_SECONDS,
+        )
     except psycopg.Error as exc:
         raise DatabaseConnectionError(
             "Connexion à PostgreSQL impossible."

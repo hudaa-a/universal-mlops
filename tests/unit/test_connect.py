@@ -11,7 +11,7 @@ import psycopg
 import pytest
 
 from db.config import PostgresSettings
-from db.connection import DatabaseConnectionError, connect
+from db.connection import CONNECT_TIMEOUT_SECONDS, DatabaseConnectionError, connect
 
 SENTINEL_PASSWORD = "sentinel-password-not-for-use"
 
@@ -40,7 +40,10 @@ def test_connect_wraps_driver_error(assert_secret_hidden):
                     "Le bloc ne doit pas s'exécuter si l'ouverture échoue."
                 )
 
-    mocked.assert_called_once_with(**settings.connection_kwargs())
+    mocked.assert_called_once_with(
+        **settings.connection_kwargs(),
+        connect_timeout=CONNECT_TIMEOUT_SECONDS,
+    )
     assert str(caught.value) == "Connexion à PostgreSQL impossible."
     assert caught.value.__cause__ is driver_error
     assert_secret_hidden(SENTINEL_PASSWORD, str(caught.value))
