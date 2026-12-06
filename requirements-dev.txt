@@ -1,0 +1,5 @@
+# Dépendances de test. psycopg et python-dotenv restent dans
+# requirements.txt, fourni par le module Python. Ils ne sont pas recopiés ici.
+-r requirements.txt
+
+pytest==9.2.0
