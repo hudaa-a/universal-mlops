@@ -8,3 +8,7 @@ python-dotenv==1.2.4
 
 # SDK officiel MinIO pour l'API S3-compatible (buckets et objets).
 minio==7.2.20
+
+# Dépendance transitive de MinIO, figée pour Windows : la 4.7.0 a vu
+# Crypto.Util._cpuid_c.pyd bloqué par Smart App Control (WinError 4551).
+pycryptodome==3.24.1
