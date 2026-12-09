@@ -12,3 +12,7 @@ minio==7.2.20
 # Dépendance transitive de MinIO, figée pour Windows : la 4.7.0 a vu
 # Crypto.Util._cpuid_c.pyd bloqué par Smart App Control (WinError 4551).
 pycryptodome==3.24.1
+
+# Client Tracking MLflow (aligné sur le serveur docker/mlflow : 3.18.1).
+# Voir docker/mlflow/VERSIONS.txt et docs/mlflow.md.
+mlflow==3.18.1
