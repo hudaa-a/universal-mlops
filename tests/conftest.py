@@ -2,10 +2,13 @@
 
 Les tests unitaires PostgreSQL reçoivent un environnement vidé de toute
 variable POSTGRES_*. Les tests unitaires MinIO reçoivent un environnement
-vidé de toute variable MINIO_*. Le fichier .env n'est pas lu pour eux.
+vidé de toute variable MINIO_*. Les tests unitaires Tracking reçoivent
+un environnement vidé de toute variable MLFLOW_* client. Le fichier
+.env n'est pas lu pour eux.
 
 Le fichier .env n'est chargé que si un test d'intégration demande
-explicitement integration_settings ou minio_integration_settings.
+explicitement integration_settings, minio_integration_settings ou
+mlflow_integration_settings.
 
 Les fixtures Dataset (fichiers temporaires, schéma, nettoyage) réutilisent
 les settings d'intégration existants. Le nettoyage cible uniquement un
@@ -43,6 +46,21 @@ MINIO_VARIABLES = (
     "MINIO_CONSOLE_PORT",
 )
 
+# Variables client Tracking. Les secrets serveur (MLFLOW_POSTGRES_*,
+# MLFLOW_S3_*) ne sont pas lus par tracking.get_settings() ; ils sont
+# tout de même retirés des tests unitaires pour éviter toute fuite
+# accidentelle depuis l'environnement du développeur.
+MLFLOW_VARIABLES = (
+    "MLFLOW_TRACKING_URI",
+    "MLFLOW_PORT",
+    "MLFLOW_POSTGRES_USER",
+    "MLFLOW_POSTGRES_PASSWORD",
+    "MLFLOW_POSTGRES_DB",
+    "MLFLOW_ARTIFACT_BUCKET",
+    "MLFLOW_S3_ACCESS_KEY",
+    "MLFLOW_S3_SECRET_KEY",
+)
+
 # Contenu CSV générique : pas de schéma métier imposé.
 _SAMPLE_CSV_TEXT = "id,value\n1,alpha\n2,beta\n"
 
@@ -59,6 +77,14 @@ def isolated_postgres_env(monkeypatch):
 def isolated_minio_env(monkeypatch):
     """Enlève les variables MinIO du processus, puis les restaure."""
     for name in MINIO_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    return monkeypatch
+
+
+@pytest.fixture
+def isolated_mlflow_env(monkeypatch):
+    """Enlève les variables MLflow du processus, puis les restaure."""
+    for name in MLFLOW_VARIABLES:
         monkeypatch.delenv(name, raising=False)
     return monkeypatch
 
@@ -137,6 +163,71 @@ def minio_integration_settings():
 def minio_test_prefix():
     """Préfixe unique pour les objets de test, sans collision entre runs."""
     return f"pytest/{uuid4().hex}/"
+
+
+@pytest.fixture
+def mlflow_integration_settings():
+    """Lit MLFLOW_TRACKING_URI après chargement du .env."""
+    env_file = REPO_ROOT / ".env"
+    if not env_file.is_file():
+        pytest.fail(
+            "Fichier .env introuvable. "
+            "Copie .env.example vers .env et définis MLFLOW_TRACKING_URI. "
+            "Aucun volume n'a été supprimé."
+        )
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        pytest.fail(
+            "python-dotenv n'est pas installé. "
+            "Il est déclaré dans requirements.txt."
+        )
+    load_dotenv(env_file, override=False)
+    from tracking.config import TrackingConfigurationError, get_settings
+
+    try:
+        return get_settings()
+    except TrackingConfigurationError as exc:
+        pytest.fail(
+            "Configuration MLflow inutilisable pour les tests "
+            f"d'intégration : {exc}"
+        )
+
+
+@pytest.fixture
+def cleanup_mlflow_experiment(mlflow_integration_settings):
+    """Supprime uniquement les expériences MLflow enregistrées par le test.
+
+    Usage ::
+
+        experiment_id = create_experiment(...)
+        cleanup_mlflow_experiment(experiment_id)
+
+    ``delete_experiment`` est soft-delete côté MLflow. Aucune base ni
+    bucket partagé n'est vidé.
+    """
+    import warnings
+
+    tracked: list[str] = []
+
+    def track(experiment_id: str) -> str:
+        tracked.append(experiment_id)
+        return experiment_id
+
+    yield track
+
+    from tracking.client import get_tracking_client
+
+    client = get_tracking_client(mlflow_integration_settings)
+    for experiment_id in reversed(tracked):
+        try:
+            client.delete_experiment(experiment_id)
+        except Exception as exc:
+            warnings.warn(
+                "Nettoyage expérience MLflow incomplet "
+                f"(experiment_id={experiment_id}): {exc}",
+                stacklevel=1,
+            )
 
 
 @pytest.fixture

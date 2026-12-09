@@ -101,25 +101,53 @@ docker inspect --format "{{.State.Health.Status}}" universal-mlops-mlflow-1
 
 Réponse attendue : corps `OK` / HTTP 200.
 
-## Client Python (hôte)
+## Client Python (hôte) — package ``tracking/``
+
+Le module applicatif utilise **uniquement** ``mlflow.tracking.MlflowClient``
+via ``tracking.get_tracking_client()``. Pas d'API Fluent globale
+(``mlflow.start_run``, ``mlflow.set_tracking_uri``, etc.).
 
 ```powershell
 python -m pip install "mlflow==3.18.1"
-$env:MLFLOW_TRACKING_URI = "http://127.0.0.1:5000"
+# MLFLOW_TRACKING_URI déjà dans .env (voir .env.example)
 ```
 
 ```python
-import mlflow
+from tracking import (
+    ensure_experiment,
+    start_run,
+    log_param,
+    log_metric,
+    set_tag,
+    end_run,
+    get_run,
+    search_runs,
+)
+from tracking.config import get_settings
 
-mlflow.set_tracking_uri("http://127.0.0.1:5000")
-mlflow.set_experiment("demo-proxy")
-with mlflow.start_run():
-    mlflow.log_param("alpha", 0.1)
-    mlflow.log_metric("acc", 0.95)
-    with open("note.txt", "w", encoding="utf-8") as f:
-        f.write("artefact via proxy")
-    mlflow.log_artifact("note.txt")
+settings = get_settings()  # lit MLFLOW_TRACKING_URI du processus
+experiment_id = ensure_experiment("demo-tracking", settings=settings)
+run = start_run(experiment_id=experiment_id, settings=settings)
+run_id = run.info.run_id
+log_param(run_id, "alpha", "0.1", settings=settings)
+log_metric(run_id, "acc", 0.95, settings=settings)
+set_tag(run_id, "stage", "demo", settings=settings)
+end_run(run_id, status="FINISHED", settings=settings)
+loaded = get_run(run_id, settings=settings)
+assert loaded.info.status == "FINISHED"
 ```
+
+Couverture du package ``tracking/`` :
+
+| Domaine | Fonctions |
+|---------|-----------|
+| Expériences | ``create_experiment``, ``get_experiment``, ``get_experiment_by_name``, ``ensure_experiment``, ``search_experiments`` |
+| Runs | ``start_run``, ``get_run``, ``search_runs``, ``end_run`` |
+| Métadonnées | ``log_param(s)``, ``log_metric(s)``, ``set_tag(s)`` |
+
+Hors périmètre de ce module (autre tâche) : logging d'artefacts,
+``log_model``, Model Registry. Les artefacts restent **proxifiés** par le
+Tracking Server (`--serve-artifacts`) lorsque d'autres modules les utilisent.
 
 ## Tests
 
@@ -127,8 +155,11 @@ with mlflow.start_run():
 # Unitaires (défaut) — régression
 python -m pytest -v
 
+# Unitaires Tracking (expériences + runs)
+python -m pytest -o "addopts=" tests/unit/test_tracking_experiments.py tests/unit/test_tracking_runs.py -v
+
 # Intégration MLflow (serveur up + healthy)
-python -m pytest -o "addopts=" -m "integration" tests/integration/test_mlflow_tracking.py -v
+python -m pytest -o "addopts=" tests/integration/test_mlflow_tracking.py -v
 ```
 
 ## Dépannage
@@ -155,5 +186,5 @@ python -m pytest -o "addopts=" -m "integration" tests/integration/test_mlflow_tr
 - `docker/mlflow/Dockerfile`, `entrypoint.sh`, `VERSIONS.txt`
 - `docker-compose.yml` (service `mlflow`)
 - `scripts/init_mlflow_postgres.ps1`, `scripts/init_mlflow_minio.ps1`
-- `sql/002_mlflow.sql` (référence documentaire)
-- `tests/integration/test_mlflow_tracking.py`
+- `tracking/` (client Python applicatif)
+- `tests/unit/test_tracking_*.py`, `tests/integration/test_mlflow_tracking.py`
