@@ -45,6 +45,45 @@ services:
       retries: 5
       start_period: 20s
 
+  mlflow:
+    build:
+      context: ./docker/mlflow
+      dockerfile: Dockerfile
+    image: universal-mlops-mlflow:3.18.1
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      # Rôle / base dédiés (pas le superuser mlops_admin).
+      MLFLOW_POSTGRES_USER: ${MLFLOW_POSTGRES_USER:?Definir MLFLOW_POSTGRES_USER dans .env}
+      MLFLOW_POSTGRES_PASSWORD: ${MLFLOW_POSTGRES_PASSWORD:?Definir MLFLOW_POSTGRES_PASSWORD dans .env}
+      MLFLOW_POSTGRES_DB: ${MLFLOW_POSTGRES_DB:?Definir MLFLOW_POSTGRES_DB dans .env}
+      # DNS interne Compose — jamais le port hôte 5434.
+      MLFLOW_POSTGRES_HOST: postgres
+      MLFLOW_POSTGRES_PORT: "5432"
+      MLFLOW_ARTIFACT_BUCKET: ${MLFLOW_ARTIFACT_BUCKET:?Definir MLFLOW_ARTIFACT_BUCKET dans .env}
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      MLFLOW_S3_IGNORE_TLS: "true"
+      AWS_ACCESS_KEY_ID: ${MLFLOW_S3_ACCESS_KEY:?Definir MLFLOW_S3_ACCESS_KEY dans .env}
+      AWS_SECRET_ACCESS_KEY: ${MLFLOW_S3_SECRET_KEY:?Definir MLFLOW_S3_SECRET_KEY dans .env}
+      AWS_DEFAULT_REGION: us-east-1
+      MLFLOW_HOST: "0.0.0.0"
+      MLFLOW_SERVER_PORT: "5000"
+    ports:
+      - "127.0.0.1:${MLFLOW_PORT:?Definir MLFLOW_PORT dans .env}:5000"
+    networks:
+      - mlops_net
+    healthcheck:
+      # Endpoint supporté par MLflow 3.18.1
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:5000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
 volumes:
   postgres_data:
     name: postgres_data

@@ -1,0 +1,12 @@
+# Versions figées de l'image universal-mlops-mlflow:3.18.1
+# Base OS image : python:3.12.10-slim-bookworm
+# Vérification dans l'image : pip show mlflow psycopg2-binary boto3
+
+python_base=3.12.10
+mlflow=3.18.1
+psycopg2-binary=2.9.11
+boto3=1.38.46
+pip=25.0.1
+
+# Client Python hôte (requirements.txt) : aligner mlflow==3.18.1
+# avec le serveur pour éviter les écarts de protocole Tracking.
