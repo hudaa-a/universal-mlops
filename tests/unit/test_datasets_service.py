@@ -25,6 +25,7 @@ from datasets.models import Dataset
 from datasets.repository import (
     DatasetConflictError,
     DatasetRepositoryError,
+    DatasetValidationError,
 )
 from datasets.service import (
     download_dataset,
@@ -303,7 +304,7 @@ def test_register_postgres_insert_failure_skips_minio(sample_csv_file: Path):
 
 
 def test_register_conflict_skips_minio(sample_csv_file: Path):
-    """DatasetConflictError à l'insert → pas d'upload MinIO."""
+    """DatasetConflictError à l'insert se propage (pas d'upload MinIO)."""
     conn = MagicMock()
     with (
         _patch_connect(conn),
@@ -312,8 +313,9 @@ def test_register_conflict_skips_minio(sample_csv_file: Path):
             side_effect=DatasetConflictError("duplicate"),
         ),
         patch("datasets.service.upload_file") as upload_mock,
+        patch("datasets.service.get_client") as get_client_mock,
     ):
-        with pytest.raises(DatasetRegistrationError):
+        with pytest.raises(DatasetConflictError, match="duplicate"):
             register_dataset(
                 sample_csv_file,
                 name="x",
@@ -322,6 +324,31 @@ def test_register_conflict_skips_minio(sample_csv_file: Path):
                 minio_settings=_minio_settings(),
             )
     upload_mock.assert_not_called()
+    get_client_mock.assert_not_called()
+
+
+def test_register_validation_error_skips_minio(sample_csv_file: Path):
+    """DatasetValidationError à l'insert se propage (pas d'upload MinIO)."""
+    conn = MagicMock()
+    with (
+        _patch_connect(conn),
+        patch(
+            "datasets.service.create",
+            side_effect=DatasetValidationError("name est obligatoire."),
+        ),
+        patch("datasets.service.upload_file") as upload_mock,
+        patch("datasets.service.get_client") as get_client_mock,
+    ):
+        with pytest.raises(DatasetValidationError, match="name"):
+            register_dataset(
+                sample_csv_file,
+                name="x",
+                bucket="mlops-tests",
+                postgres_settings=_pg_settings(),
+                minio_settings=_minio_settings(),
+            )
+    upload_mock.assert_not_called()
+    get_client_mock.assert_not_called()
 
 
 def test_register_minio_client_failure_compensates(sample_csv_file: Path):
