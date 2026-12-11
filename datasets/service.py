@@ -124,7 +124,10 @@ def register_dataset(
                 checksum_sha256=checksum,
                 status="pending",
             )
-    except (DatasetValidationError, DatasetConflictError, DatasetRepositoryError) as exc:
+    except (DatasetValidationError, DatasetConflictError):
+        # Préserver le type pour le mapping HTTP (422 / 409) côté API.
+        raise
+    except DatasetRepositoryError as exc:
         raise DatasetRegistrationError(
             "Création des métadonnées pending impossible."
         ) from exc
