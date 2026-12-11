@@ -60,6 +60,16 @@ def bucket_exists(
         ) from exc
 
 
+# Codes S3/MinIO indiquant qu'un create a perdu la course contre un autre client.
+# Ne pas traiter comme succès sans re-vérifier l'accessibilité (bucket_exists).
+_BUCKET_ALREADY_EXISTS_CODES = frozenset(
+    {
+        "BucketAlreadyExists",
+        "BucketAlreadyOwnedByYou",
+    }
+)
+
+
 def ensure_bucket(
     client: Minio,
     bucket: str | None = None,
@@ -69,7 +79,11 @@ def ensure_bucket(
     """Crée le bucket s'il n'existe pas.
 
     Retourne ``True`` si le bucket vient d'être créé, ``False`` s'il
-    existait déjà.
+    existait déjà (y compris après une course concurrente, dès lors que
+    le bucket est accessible avec les identifiants courants).
+
+    Une réponse « already exists » sans accès ultérieur vérifié n'est
+    pas considérée comme un succès.
     """
     name = resolve_bucket(bucket, settings)
     try:
@@ -78,6 +92,17 @@ def ensure_bucket(
         client.make_bucket(name)
         return True
     except S3Error as exc:
+        if exc.code in _BUCKET_ALREADY_EXISTS_CODES:
+            try:
+                if client.bucket_exists(name):
+                    return False
+            except S3Error as probe_exc:
+                raise StorageError(
+                    f"Impossible d'assurer la présence du bucket {name!r}."
+                ) from probe_exc
+            raise StorageError(
+                f"Impossible d'assurer la présence du bucket {name!r}."
+            ) from exc
         raise StorageError(
             f"Impossible d'assurer la présence du bucket {name!r}."
         ) from exc

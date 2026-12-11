@@ -119,6 +119,77 @@ def test_ensure_bucket_skips_when_present():
     client.make_bucket.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "code",
+    ["BucketAlreadyExists", "BucketAlreadyOwnedByYou"],
+)
+def test_ensure_bucket_race_returns_false_when_accessible(code: str):
+    """Course concurrente : already-exists + bucket accessible → False."""
+    client = MagicMock()
+    # Première vérif : absent ; après make_bucket en échec : accessible.
+    client.bucket_exists.side_effect = [False, True]
+    client.make_bucket.side_effect = _s3_error(code)
+    settings = _settings()
+
+    created = ensure_bucket(client, "mlops-tests", settings=settings)
+
+    assert created is False
+    assert client.bucket_exists.call_count == 2
+    client.make_bucket.assert_called_once_with("mlops-tests")
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["BucketAlreadyExists", "BucketAlreadyOwnedByYou"],
+)
+def test_ensure_bucket_race_raises_when_not_accessible(code: str):
+    """Already-exists mais bucket inaccessible ensuite → StorageError."""
+    client = MagicMock()
+    client.bucket_exists.side_effect = [False, False]
+    client.make_bucket.side_effect = _s3_error(code)
+    settings = _settings()
+
+    with pytest.raises(StorageError) as caught:
+        ensure_bucket(client, "mlops-tests", settings=settings)
+
+    assert "mlops-tests" in str(caught.value)
+    assert isinstance(caught.value.__cause__, S3Error)
+    assert caught.value.__cause__.code == code
+
+
+def test_ensure_bucket_race_raises_when_probe_fails():
+    """Already-exists puis échec de bucket_exists (ex. AccessDenied)."""
+    client = MagicMock()
+    client.bucket_exists.side_effect = [
+        False,
+        _s3_error("AccessDenied"),
+    ]
+    client.make_bucket.side_effect = _s3_error("BucketAlreadyExists")
+    settings = _settings()
+
+    with pytest.raises(StorageError) as caught:
+        ensure_bucket(client, "mlops-tests", settings=settings)
+
+    assert isinstance(caught.value.__cause__, S3Error)
+    assert caught.value.__cause__.code == "AccessDenied"
+
+
+def test_ensure_bucket_unrelated_s3_error_is_wrapped():
+    """Une erreur MinIO non liée à already-exists reste StorageError."""
+    client = MagicMock()
+    client.bucket_exists.return_value = False
+    client.make_bucket.side_effect = _s3_error("InternalError")
+    settings = _settings()
+
+    with pytest.raises(StorageError) as caught:
+        ensure_bucket(client, "mlops-tests", settings=settings)
+
+    assert isinstance(caught.value.__cause__, S3Error)
+    assert caught.value.__cause__.code == "InternalError"
+    # Pas de seconde sonde : ce n'est pas un cas already-exists.
+    assert client.bucket_exists.call_count == 1
+
+
 def test_upload_file_uses_path_name_when_object_omitted(tmp_path):
     """Sans object_name, le nom de fichier local devient la clé."""
     source = tmp_path / "sample.csv"
