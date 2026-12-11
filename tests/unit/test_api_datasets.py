@@ -1,8 +1,7 @@
 """Tests unitaires API datasets (PR 2).
 
 Les fonctions ``datasets.service.*`` sont mockées : ni PostgreSQL ni MinIO.
-Le routeur est monté dans la fixture car ``api.main`` (propriété Houda)
-n'enregistre pas encore ce routeur.
+Le routeur Datasets est enregistré par ``create_app()``.
 """
 
 from __future__ import annotations
@@ -18,10 +17,7 @@ from fastapi.testclient import TestClient
 
 from api.dependencies import provide_minio_settings, provide_postgres_settings
 from api.main import API_V1_PREFIX, create_app
-from api.routers.datasets import (
-    MAX_UPLOAD_BYTES,
-    router as datasets_router,
-)
+from api.routers.datasets import MAX_UPLOAD_BYTES
 from api.serializers import serialize_dataset
 from datasets.errors import (
     DatasetIntegrityError,
@@ -83,7 +79,6 @@ def app(
     minio_settings: MinioSettings,
 ) -> FastAPI:
     application = create_app()
-    application.include_router(datasets_router, prefix=API_V1_PREFIX)
     application.dependency_overrides[provide_postgres_settings] = (
         lambda: postgres_settings
     )

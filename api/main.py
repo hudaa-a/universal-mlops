@@ -18,6 +18,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI
 
 from api.errors import register_exception_handlers
+from api.routers.datasets import router as datasets_router
 from api.routers.experiments import router as experiments_router
 from api.routers.health import router as health_router
 from api.routers.runs import router as runs_router
@@ -53,7 +54,7 @@ def create_app() -> FastAPI:
             },
             {
                 "name": "datasets",
-                "description": "Gestion des datasets (PR ultérieure).",
+                "description": "Gestion des datasets (métadonnées et fichiers).",
             },
             {
                 "name": "experiments",
@@ -75,6 +76,7 @@ def create_app() -> FastAPI:
     )
     register_exception_handlers(app)
     app.include_router(health_router, prefix=API_V1_PREFIX)
+    app.include_router(datasets_router, prefix=API_V1_PREFIX)
     app.include_router(experiments_router, prefix=API_V1_PREFIX)
     app.include_router(runs_router, prefix=API_V1_PREFIX)
     return app
