@@ -5,7 +5,7 @@ Usage local ::
     uvicorn api.main:app --host 127.0.0.1 --port 8000
 
 Aucune authentification en v1. Les routeurs métier (datasets, experiments,
-runs, artifacts, registry) seront branchés dans des PR ultérieures.
+runs, artifacts, registry) sont enregistrés via ``create_app()``.
 """
 
 from __future__ import annotations
@@ -18,9 +18,11 @@ from dotenv import load_dotenv
 from fastapi import FastAPI
 
 from api.errors import register_exception_handlers
+from api.routers.artifacts import router as artifacts_router
 from api.routers.datasets import router as datasets_router
 from api.routers.experiments import router as experiments_router
 from api.routers.health import router as health_router
+from api.routers.registry import router as registry_router
 from api.routers.runs import router as runs_router
 
 API_V1_PREFIX = "/api/v1"
@@ -66,11 +68,11 @@ def create_app() -> FastAPI:
             },
             {
                 "name": "artifacts",
-                "description": "Artefacts et modèles loggés (PR ultérieure).",
+                "description": "Artefacts et modèles loggés sur un run.",
             },
             {
                 "name": "registry",
-                "description": "Model Registry et alias (PR ultérieure).",
+                "description": "Model Registry, versions et alias.",
             },
         ],
     )
@@ -79,6 +81,8 @@ def create_app() -> FastAPI:
     app.include_router(datasets_router, prefix=API_V1_PREFIX)
     app.include_router(experiments_router, prefix=API_V1_PREFIX)
     app.include_router(runs_router, prefix=API_V1_PREFIX)
+    app.include_router(artifacts_router, prefix=API_V1_PREFIX)
+    app.include_router(registry_router, prefix=API_V1_PREFIX)
     return app
 
 
