@@ -48,6 +48,7 @@ from datasets.repository import (
     DatasetValidationError,
     create,
     get_by_id,
+    list_datasets as list_datasets_in_repository,
     update_status,
 )
 from storage.client import (
@@ -207,6 +208,39 @@ def get_dataset(
             f"Aucun dataset pour l'identifiant {dataset_id}."
         )
     return dataset
+
+
+def list_datasets(
+    *,
+    status: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+    postgres_settings: PostgresSettings | None = None,
+) -> list[Dataset]:
+    """Liste les datasets via le repository (pagination / filtre statut).
+
+    Délègue entièrement à ``datasets.repository.list_datasets`` : aucune
+    règle métier supplémentaire. ``DatasetValidationError`` se propage
+    telle quelle (limit/offset/status).
+    """
+    try:
+        with connect(postgres_settings) as conn:
+            return list_datasets_in_repository(
+                conn,
+                status=status,
+                limit=limit,
+                offset=offset,
+            )
+    except DatasetValidationError:
+        raise
+    except DatasetRepositoryError as exc:
+        raise DatasetServiceError(
+            "Liste des datasets impossible."
+        ) from exc
+    except _POSTGRES_CONNECT_ERRORS as exc:
+        raise DatasetServiceError(
+            "Liste des datasets impossible."
+        ) from exc
 
 
 def download_dataset(
