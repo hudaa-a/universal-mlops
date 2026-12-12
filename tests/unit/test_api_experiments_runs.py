@@ -18,6 +18,7 @@ from tracking.errors import (
     ExperimentNotFoundError,
     RunNotFoundError,
     TrackingError,
+    TrackingUnavailableError,
     TrackingValidationError,
 )
 
@@ -447,6 +448,46 @@ def test_tracking_error_does_not_leak_internal_details(
     assert body["message"] == "Création du run MLflow impossible."
     assert "super-secret" not in response.text
     assert "internal:5000" not in response.text
+
+
+def test_tracking_unavailable_maps_to_503(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    def _raise(*_a, **_k):
+        raise TrackingUnavailableError(
+            "Tracking Server MLflow indisponible."
+        ) from RuntimeError(
+            "secret=super-secret tracking_uri=http://internal:5000"
+        )
+
+    monkeypatch.setattr("api.routers.experiments.create_experiment", _raise)
+    response = client.post(
+        f"{API_V1_PREFIX}/experiments",
+        json={"name": "demo"},
+    )
+    assert response.status_code == 503
+    body = response.json()
+    assert body["error"] == "dependency_unavailable"
+    assert body["message"] == "Tracking Server MLflow indisponible."
+    assert "super-secret" not in response.text
+    assert "internal:5000" not in response.text
+
+
+def test_tracking_validation_still_maps_to_422(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    def _raise(*_a, **_k):
+        raise TrackingValidationError(
+            "Une expérience portant ce nom existe déjà."
+        )
+
+    monkeypatch.setattr("api.routers.experiments.create_experiment", _raise)
+    response = client.post(
+        f"{API_V1_PREFIX}/experiments",
+        json={"name": "demo"},
+    )
+    assert response.status_code == 422
+    assert response.json()["error"] == "validation_error"
 
 
 def test_openapi_includes_experiment_and_run_paths(client: TestClient):

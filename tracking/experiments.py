@@ -24,6 +24,7 @@ from tracking.errors import (
     ExperimentNotFoundError,
     TrackingError,
     TrackingValidationError,
+    reraise_mlflow_failure,
 )
 
 _NOT_FOUND = ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
@@ -58,13 +59,15 @@ def create_experiment(
             raise TrackingValidationError(
                 "Une expérience portant ce nom existe déjà."
             ) from exc
-        raise TrackingError(
-            "Création de l'expérience MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Création de l'expérience MLflow impossible.",
+        )
     except Exception as exc:
-        raise TrackingError(
-            "Création de l'expérience MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Création de l'expérience MLflow impossible.",
+        )
 
 
 def get_experiment(
@@ -82,13 +85,15 @@ def get_experiment(
             raise ExperimentNotFoundError(
                 f"Aucune expérience pour l'identifiant {validated_id}."
             ) from exc
-        raise TrackingError(
-            "Lecture de l'expérience MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Lecture de l'expérience MLflow impossible.",
+        )
     except Exception as exc:
-        raise TrackingError(
-            "Lecture de l'expérience MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Lecture de l'expérience MLflow impossible.",
+        )
 
 
 def get_experiment_by_name(
@@ -107,13 +112,19 @@ def get_experiment_by_name(
     except MlflowException as exc:
         if _error_code(exc) == _NOT_FOUND:
             return None
-        raise TrackingError(
-            "Recherche de l'expérience MLflow par nom impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message=(
+                "Recherche de l'expérience MLflow par nom impossible."
+            ),
+        )
     except Exception as exc:
-        raise TrackingError(
-            "Recherche de l'expérience MLflow par nom impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message=(
+                "Recherche de l'expérience MLflow par nom impossible."
+            ),
+        )
 
 
 def ensure_experiment(
@@ -172,13 +183,15 @@ def search_experiments(
             max_results=validated_max,
         )
     except MlflowException as exc:
-        raise TrackingError(
-            "Recherche des expériences MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Recherche des expériences MLflow impossible.",
+        )
     except Exception as exc:
-        raise TrackingError(
-            "Recherche des expériences MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Recherche des expériences MLflow impossible.",
+        )
 
     return list(results)
 

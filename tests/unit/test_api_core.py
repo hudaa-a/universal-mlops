@@ -29,7 +29,12 @@ from model_artifacts.errors import (
 )
 from storage.config import MinioSettings
 from tracking.config import MlflowSettings
-from tracking.errors import ExperimentNotFoundError, TrackingValidationError
+from tracking.errors import (
+    ExperimentNotFoundError,
+    TrackingError,
+    TrackingUnavailableError,
+    TrackingValidationError,
+)
 
 
 @pytest.fixture
@@ -157,6 +162,8 @@ def test_ready_failure_returns_503(app: FastAPI, monkeypatch: pytest.MonkeyPatch
         (ModelArtifactValidationError("bad uri"), 422, "validation_error"),
         (DatabaseConfigurationError("POSTGRES_HOST"), 503, "configuration_error"),
         (DatabaseConnectionError("down"), 503, "dependency_unavailable"),
+        (TrackingUnavailableError("mlflow down"), 503, "dependency_unavailable"),
+        (TrackingError("internal"), 500, "internal_error"),
     ],
 )
 def test_map_domain_exception(exc: BaseException, status: int, code: str):

@@ -7,6 +7,7 @@ from tracking.errors import (
     RunNotFoundError,
     TrackingConfigurationError,
     TrackingError,
+    TrackingUnavailableError,
     TrackingValidationError,
 )
 from tracking.experiments import (
@@ -35,6 +36,7 @@ __all__ = [
     "RunNotFoundError",
     "TrackingConfigurationError",
     "TrackingError",
+    "TrackingUnavailableError",
     "TrackingValidationError",
     "create_experiment",
     "end_run",

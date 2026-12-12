@@ -24,8 +24,8 @@ from tracking.config import MlflowSettings
 from tracking.errors import (
     ExperimentNotFoundError,
     RunNotFoundError,
-    TrackingError,
     TrackingValidationError,
+    reraise_mlflow_failure,
 )
 from tracking.experiments import ensure_experiment
 
@@ -67,13 +67,15 @@ def start_run(
             raise ExperimentNotFoundError(
                 f"Aucune expérience pour l'identifiant {resolved_experiment_id}."
             ) from exc
-        raise TrackingError(
-            "Création du run MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Création du run MLflow impossible.",
+        )
     except Exception as exc:
-        raise TrackingError(
-            "Création du run MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Création du run MLflow impossible.",
+        )
 
 
 def get_run(
@@ -91,13 +93,15 @@ def get_run(
             raise RunNotFoundError(
                 f"Aucun run pour l'identifiant {validated_id}."
             ) from exc
-        raise TrackingError(
-            "Lecture du run MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Lecture du run MLflow impossible.",
+        )
     except Exception as exc:
-        raise TrackingError(
-            "Lecture du run MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Lecture du run MLflow impossible.",
+        )
 
 
 def search_runs(
@@ -123,13 +127,15 @@ def search_runs(
             order_by=validated_order,
         )
     except MlflowException as exc:
-        raise TrackingError(
-            "Recherche des runs MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Recherche des runs MLflow impossible.",
+        )
     except Exception as exc:
-        raise TrackingError(
-            "Recherche des runs MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Recherche des runs MLflow impossible.",
+        )
 
     return list(results)
 
@@ -155,13 +161,15 @@ def end_run(
             raise RunNotFoundError(
                 f"Aucun run pour l'identifiant {validated_id}."
             ) from exc
-        raise TrackingError(
-            "Terminaison du run MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Terminaison du run MLflow impossible.",
+        )
     except Exception as exc:
-        raise TrackingError(
-            "Terminaison du run MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Terminaison du run MLflow impossible.",
+        )
 
 
 def log_param(
@@ -187,9 +195,10 @@ def log_param(
             treat_invalid_parameter_as_validation=True,
         )
     except Exception as exc:
-        raise TrackingError(
-            "Enregistrement du paramètre MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Enregistrement du paramètre MLflow impossible.",
+        )
 
 
 def log_params(
@@ -220,9 +229,10 @@ def log_params(
             treat_invalid_parameter_as_validation=True,
         )
     except Exception as exc:
-        raise TrackingError(
-            "Enregistrement des paramètres MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Enregistrement des paramètres MLflow impossible.",
+        )
 
 
 def log_metric(
@@ -260,9 +270,10 @@ def log_metric(
             treat_invalid_parameter_as_validation=True,
         )
     except Exception as exc:
-        raise TrackingError(
-            "Enregistrement de la métrique MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Enregistrement de la métrique MLflow impossible.",
+        )
 
 
 def log_metrics(
@@ -294,9 +305,10 @@ def log_metrics(
             treat_invalid_parameter_as_validation=True,
         )
     except Exception as exc:
-        raise TrackingError(
-            "Enregistrement des métriques MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Enregistrement des métriques MLflow impossible.",
+        )
 
 
 def set_tag(
@@ -322,9 +334,10 @@ def set_tag(
             treat_invalid_parameter_as_validation=False,
         )
     except Exception as exc:
-        raise TrackingError(
-            "Enregistrement du tag MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Enregistrement du tag MLflow impossible.",
+        )
 
 
 def set_tags(
@@ -355,9 +368,10 @@ def set_tags(
             treat_invalid_parameter_as_validation=False,
         )
     except Exception as exc:
-        raise TrackingError(
-            "Enregistrement des tags MLflow impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message="Enregistrement des tags MLflow impossible.",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -615,7 +629,7 @@ def _raise_run_write_error(
             "Paramètre ou valeur MLflow invalide "
             "(conflit d'immutabilité possible)."
         ) from exc
-    raise TrackingError(failure_message) from exc
+    reraise_mlflow_failure(exc, failure_message=failure_message)
 
 
 def _error_code(exc: MlflowException) -> str:

@@ -8,12 +8,14 @@ import pytest
 from mlflow.exceptions import (
     RESOURCE_ALREADY_EXISTS,
     RESOURCE_DOES_NOT_EXIST,
+    TEMPORARILY_UNAVAILABLE,
     MlflowException,
 )
 
 from tracking.errors import (
     ExperimentNotFoundError,
     TrackingError,
+    TrackingUnavailableError,
     TrackingValidationError,
 )
 from tracking.experiments import (
@@ -166,4 +168,33 @@ def test_create_experiment_wraps_unexpected_client_error():
     with _client_patch(client):
         with pytest.raises(TrackingError) as caught:
             create_experiment("x", settings=_settings())
+    assert caught.value.__cause__ is original
+    assert not isinstance(caught.value, TrackingUnavailableError)
+
+
+def test_create_experiment_connection_refused_is_unavailable():
+    client = MagicMock()
+    original = MlflowException(
+        "API request to http://127.0.0.1:5000 failed with exception "
+        "Connection refused"
+    )
+    client.create_experiment.side_effect = original
+    with _client_patch(client):
+        with pytest.raises(TrackingUnavailableError) as caught:
+            create_experiment("x", settings=_settings())
+    assert caught.value.__cause__ is original
+    assert "127.0.0.1" not in str(caught.value)
+    assert str(caught.value) == "Tracking Server MLflow indisponible."
+
+
+def test_get_experiment_temporarily_unavailable():
+    client = MagicMock()
+    original = MlflowException(
+        "busy",
+        error_code=TEMPORARILY_UNAVAILABLE,
+    )
+    client.get_experiment.side_effect = original
+    with _client_patch(client):
+        with pytest.raises(TrackingUnavailableError) as caught:
+            get_experiment("7", settings=_settings())
     assert caught.value.__cause__ is original

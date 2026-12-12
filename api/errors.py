@@ -38,6 +38,7 @@ from tracking.errors import (
     RunNotFoundError,
     TrackingConfigurationError,
     TrackingError,
+    TrackingUnavailableError,
     TrackingValidationError,
 )
 
@@ -60,6 +61,7 @@ _DOMAIN_MAP: tuple[tuple[type[BaseException], int, str], ...] = (
     (TrackingConfigurationError, 503, "configuration_error"),
     (DatabaseConnectionError, 503, "dependency_unavailable"),
     (StorageError, 503, "dependency_unavailable"),
+    (TrackingUnavailableError, 503, "dependency_unavailable"),
     (DatasetRepositoryError, 500, "internal_error"),
     (DatasetServiceError, 500, "internal_error"),
     (TrackingError, 500, "internal_error"),
