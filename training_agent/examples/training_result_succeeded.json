@@ -1,0 +1,52 @@
+{
+  "status": "SUCCEEDED",
+  "pipeline_run_id": "11111111-1111-1111-1111-111111111111",
+  "request_id": "22222222-2222-2222-2222-222222222222",
+  "experiment_id": "9",
+  "run_id": "3145465f29314a7aa263cf798e958a2b",
+  "model_uri": "runs:/3145465f29314a7aa263cf798e958a2b/model",
+  "artifact_path": "model",
+  "task_type": "classification",
+  "target_column": "churn",
+  "feature_columns": ["age", "income"],
+  "model_type": "RandomForestClassifier",
+  "random_seed": 42,
+  "params": {
+    "model_type": "RandomForestClassifier",
+    "task_type": "classification",
+    "target_column": "churn",
+    "random_seed": "42",
+    "test_size": "0.25",
+    "processed_dataset_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+    "dataset_checksum_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "source_dataset_id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+    "transform_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "n_features": "2",
+    "n_rows": "100",
+    "n_estimators": "50",
+    "max_depth": "5"
+  },
+  "metrics": {
+    "accuracy": 0.92,
+    "precision": 0.91,
+    "recall": 0.9,
+    "f1": 0.905
+  },
+  "processed_dataset_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+  "source_dataset_id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+  "dataset_checksum_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "transform_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "lineage": {
+    "source_dataset_id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+    "processed_dataset_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+    "source_checksum_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "processed_checksum_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "transform_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "registry_outcome": "SKIPPED",
+  "registered_model_name": null,
+  "model_version": null,
+  "candidate_alias": null,
+  "registry_error": null,
+  "error": null
+}

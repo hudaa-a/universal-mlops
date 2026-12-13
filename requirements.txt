@@ -29,3 +29,7 @@ httpx==0.28.1
 # Versions alignées sur l'environnement de développement local validé.
 pandas==3.1.2
 pyarrow==26.0.1
+
+# Training Agent : modèles Scikit-learn (classification / régression).
+# Aligné sur l'environnement local validé avec MLflow 3.18.1.
+scikit-learn==1.10.0

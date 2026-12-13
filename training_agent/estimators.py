@@ -1,0 +1,199 @@
+"""Build Scikit-learn estimators and compute task metrics.
+
+RandomForest is loaded from ``sklearn.ensemble._forest`` without executing
+``sklearn.ensemble`` package ``__init__``, which eagerly imports
+HistGradientBoosting native extensions that Smart App Control may block
+on some Windows hosts.
+"""
+
+from __future__ import annotations
+
+import importlib
+import sys
+import types
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.metrics import (
+    accuracy_score,
+    f1_score,
+    mean_absolute_error,
+    mean_squared_error,
+    precision_score,
+    r2_score,
+    recall_score,
+)
+
+from training_agent.constants import (
+    CLASSIFICATION_MODELS,
+    DEFAULT_HYPERPARAMS,
+    DEFAULT_MODEL_BY_TASK,
+    REGRESSION_MODELS,
+)
+from training_agent.errors import TrainingValidationError
+
+
+def resolve_model_type(task_type: str, model_type: str | None) -> str:
+    """Resolve and validate the estimator name for a task."""
+    if model_type is None or not str(model_type).strip():
+        return DEFAULT_MODEL_BY_TASK[task_type]
+    name = str(model_type).strip()
+    allowed = (
+        CLASSIFICATION_MODELS
+        if task_type == "classification"
+        else REGRESSION_MODELS
+    )
+    if name not in allowed:
+        raise TrainingValidationError(
+            f"model_type {name!r} is not supported for task_type "
+            f"{task_type!r}. Allowed: {sorted(allowed)}."
+        )
+    return name
+
+
+def ensure_safe_sklearn_ensemble() -> None:
+    """Install a namespace ``sklearn.ensemble`` that skips hist-GB DLL imports.
+
+    On some Windows hosts, Smart App Control blocks
+    ``_hist_gradient_boosting`` native extensions. Importing
+    ``sklearn.ensemble`` (or ``mlflow.sklearn.save_model``) then fails.
+    Pre-registering a namespace package lets ``_forest`` load without
+    executing the stock ``__init__``.
+    """
+    import sklearn
+
+    ensemble_name = "sklearn.ensemble"
+    forest_name = "sklearn.ensemble._forest"
+    ensemble_path = Path(sklearn.__file__).resolve().parent / "ensemble"
+
+    existing = sys.modules.get(ensemble_name)
+    if (
+        existing is not None
+        and hasattr(existing, "RandomForestClassifier")
+        and forest_name in sys.modules
+    ):
+        return
+
+    pkg = types.ModuleType(ensemble_name)
+    pkg.__path__ = [str(ensemble_path)]  # type: ignore[attr-defined]
+    pkg.__file__ = str(ensemble_path / "__init__.py")
+    pkg.__package__ = ensemble_name
+    sys.modules[ensemble_name] = pkg
+
+    # Eagerly bind common public names used by MLflow / callers without hist.
+    importlib.import_module("sklearn.ensemble._base")
+    forest = importlib.import_module(forest_name)
+    pkg.RandomForestClassifier = forest.RandomForestClassifier
+    pkg.RandomForestRegressor = forest.RandomForestRegressor
+    pkg.ExtraTreesClassifier = forest.ExtraTreesClassifier
+    pkg.ExtraTreesRegressor = forest.ExtraTreesRegressor
+    pkg.__all__ = [
+        "RandomForestClassifier",
+        "RandomForestRegressor",
+        "ExtraTreesClassifier",
+        "ExtraTreesRegressor",
+    ]
+
+    # Neutralize hist-GB imports that App Control may block.
+    hist_pkg = "sklearn.ensemble._hist_gradient_boosting"
+    if hist_pkg not in sys.modules:
+        hist = types.ModuleType(hist_pkg)
+        hist.__path__ = [str(ensemble_path / "_hist_gradient_boosting")]
+        hist.__package__ = hist_pkg
+        sys.modules[hist_pkg] = hist
+        gb = types.ModuleType(f"{hist_pkg}.gradient_boosting")
+
+        class _BlockedHist:  # pragma: no cover - import shield only
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                raise ImportError(
+                    "HistGradientBoosting is unavailable in this environment."
+                )
+
+        gb.HistGradientBoostingClassifier = _BlockedHist
+        gb.HistGradientBoostingRegressor = _BlockedHist
+        sys.modules[f"{hist_pkg}.gradient_boosting"] = gb
+        pkg.HistGradientBoostingClassifier = _BlockedHist
+        pkg.HistGradientBoostingRegressor = _BlockedHist
+
+
+def _load_random_forest_classes() -> tuple[type, type]:
+    """Import RandomForest* without loading blocked hist-GB extensions."""
+    ensure_safe_sklearn_ensemble()
+    forest = sys.modules["sklearn.ensemble._forest"]
+    return forest.RandomForestClassifier, forest.RandomForestRegressor
+
+
+def build_estimator(
+    model_type: str,
+    *,
+    random_seed: int,
+    hyperparams: dict[str, Any],
+) -> Any:
+    """Instantiate a supported estimator with merged hyperparameters."""
+    defaults = dict(DEFAULT_HYPERPARAMS.get(model_type, {}))
+    merged = {**defaults, **dict(hyperparams or {})}
+
+    if model_type in {"RandomForestClassifier", "RandomForestRegressor"}:
+        rf_clf, rf_reg = _load_random_forest_classes()
+        merged.setdefault("random_state", random_seed)
+        cls = rf_clf if model_type == "RandomForestClassifier" else rf_reg
+        try:
+            return cls(**merged)
+        except TypeError as exc:
+            raise TrainingValidationError(
+                f"Invalid hyperparams for {model_type}: {exc}"
+            ) from exc
+
+    if model_type == "LogisticRegression":
+        merged.setdefault("random_state", random_seed)
+        try:
+            return LogisticRegression(**merged)
+        except TypeError as exc:
+            raise TrainingValidationError(
+                f"Invalid hyperparams for LogisticRegression: {exc}"
+            ) from exc
+
+    if model_type == "LinearRegression":
+        try:
+            return LinearRegression(**merged)
+        except TypeError as exc:
+            raise TrainingValidationError(
+                f"Invalid hyperparams for LinearRegression: {exc}"
+            ) from exc
+
+    raise TrainingValidationError(f"Unsupported model_type {model_type!r}.")
+
+
+def compute_metrics(
+    task_type: str,
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+) -> dict[str, float]:
+    """Compute evaluation metrics for classification or regression."""
+    if task_type == "classification":
+        average = "binary" if len(np.unique(y_true)) <= 2 else "weighted"
+        return {
+            "accuracy": float(accuracy_score(y_true, y_pred)),
+            "precision": float(
+                precision_score(y_true, y_pred, average=average, zero_division=0)
+            ),
+            "recall": float(
+                recall_score(y_true, y_pred, average=average, zero_division=0)
+            ),
+            "f1": float(f1_score(y_true, y_pred, average=average, zero_division=0)),
+        }
+
+    mse = float(mean_squared_error(y_true, y_pred))
+    return {
+        "rmse": float(np.sqrt(mse)),
+        "mae": float(mean_absolute_error(y_true, y_pred)),
+        "r2": float(r2_score(y_true, y_pred)),
+        "mse": mse,
+    }
+
+
+def stringify_params(params: dict[str, Any]) -> dict[str, str]:
+    """Convert parameter values to MLflow-compatible strings."""
+    return {str(key): str(value) for key, value in params.items()}
