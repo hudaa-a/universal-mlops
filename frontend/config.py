@@ -27,6 +27,16 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        return float(str(raw).strip())
+    except ValueError:
+        return default
+
+
 @dataclass(frozen=True)
 class FrontendSettings:
     """Runtime settings for the Streamlit UI."""
@@ -34,6 +44,8 @@ class FrontendSettings:
     api_base_url: str
     preview_mode: bool
     api_timeout_seconds: float
+    api_connect_timeout_seconds: float
+    api_upload_timeout_seconds: float
     app_name: str = "Universal MLOps"
     app_tagline: str = "Enterprise experiment tracking & model operations"
 
@@ -44,11 +56,21 @@ def get_settings() -> FrontendSettings:
         "UNIVERSAL_MLOPS_API_BASE_URL",
         "http://127.0.0.1:8000",
     ).rstrip("/")
-    timeout = float(os.getenv("FRONTEND_API_TIMEOUT_SECONDS", "5"))
+    timeout = max(1.0, _env_float("FRONTEND_API_TIMEOUT_SECONDS", 5.0))
+    connect = max(
+        1.0,
+        _env_float("FRONTEND_API_CONNECT_TIMEOUT_SECONDS", min(5.0, timeout)),
+    )
+    upload = max(
+        timeout,
+        _env_float("FRONTEND_API_UPLOAD_TIMEOUT_SECONDS", 120.0),
+    )
     return FrontendSettings(
         api_base_url=base,
         preview_mode=_env_bool("FRONTEND_PREVIEW_MODE", default=False),
-        api_timeout_seconds=max(1.0, timeout),
+        api_timeout_seconds=timeout,
+        api_connect_timeout_seconds=connect,
+        api_upload_timeout_seconds=upload,
     )
 
 

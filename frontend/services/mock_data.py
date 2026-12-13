@@ -84,3 +84,49 @@ def preview_overview() -> dict[str, Any]:
             "KILLED": 3,
         },
     }
+
+
+def preview_datasets() -> dict[str, Any]:
+    """Sample DatasetListResponse-shaped fixtures for the Datasets page."""
+    return {
+        "source": "preview",
+        "label": PREVIEW_LABEL,
+        "limit": 100,
+        "offset": 0,
+        "items": [
+            {
+                "id": "11111111-1111-1111-1111-111111111111",
+                "name": "demo-customers",
+                "format": "csv",
+                "bucket": "datasets",
+                "object_key": (
+                    "datasets/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/"
+                    "customers.csv"
+                ),
+                "original_filename": "customers.csv",
+                "content_type": "text/csv",
+                "size_bytes": 4096,
+                "checksum_sha256": "a" * 64,
+                "status": "ready",
+                "created_at": "2026-03-10T12:00:00+00:00",
+                "updated_at": "2026-03-10T12:01:00+00:00",
+            },
+            {
+                "id": "22222222-2222-2222-2222-222222222222",
+                "name": "demo-features",
+                "format": "parquet",
+                "bucket": "datasets",
+                "object_key": (
+                    "datasets/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/"
+                    "features.parquet"
+                ),
+                "original_filename": "features.parquet",
+                "content_type": "application/vnd.apache.parquet",
+                "size_bytes": 8192,
+                "checksum_sha256": "b" * 64,
+                "status": "pending",
+                "created_at": "2026-03-11T09:30:00+00:00",
+                "updated_at": "2026-03-11T09:30:00+00:00",
+            },
+        ],
+    }
