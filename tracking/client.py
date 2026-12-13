@@ -10,7 +10,7 @@ from __future__ import annotations
 from mlflow.tracking import MlflowClient
 
 from tracking.config import MlflowSettings, get_settings
-from tracking.errors import TrackingConfigurationError, TrackingError
+from tracking.errors import TrackingConfigurationError, reraise_mlflow_failure
 
 
 def get_tracking_client(
@@ -24,7 +24,8 @@ def get_tracking_client(
     2. Instancie ``MlflowClient(tracking_uri=...)`` sans appeler
        ``mlflow.set_tracking_uri`` (pas d'état Fluent global).
     3. En cas d'échec d'initialisation du SDK, lève ``TrackingError``
-       en conservant l'exception d'origine dans ``__cause__``.
+       (ou ``TrackingUnavailableError`` si transport) en conservant
+       l'exception d'origine dans ``__cause__``.
 
     ``TrackingConfigurationError`` (URI absente / invalide) se propage
     sans être encapsulée.
@@ -39,6 +40,9 @@ def get_tracking_client(
     except TrackingConfigurationError:
         raise
     except Exception as exc:
-        raise TrackingError(
-            "Initialisation du client MLflow Tracking impossible."
-        ) from exc
+        reraise_mlflow_failure(
+            exc,
+            failure_message=(
+                "Initialisation du client MLflow Tracking impossible."
+            ),
+        )

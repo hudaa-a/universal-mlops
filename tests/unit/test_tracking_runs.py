@@ -16,6 +16,7 @@ from tracking.errors import (
     ExperimentNotFoundError,
     RunNotFoundError,
     TrackingError,
+    TrackingUnavailableError,
     TrackingValidationError,
 )
 from tracking.runs import (
@@ -271,6 +272,21 @@ def test_sdk_errors_wrapped_with_cause():
         with pytest.raises(TrackingError) as caught:
             get_run("x", settings=_settings())
     assert caught.value.__cause__ is original
+    assert not isinstance(caught.value, TrackingUnavailableError)
+
+
+def test_get_run_connection_refused_is_unavailable():
+    client = MagicMock()
+    original = MlflowException(
+        "API request to http://127.0.0.1:5000 failed with exception "
+        "Connection refused"
+    )
+    client.get_run.side_effect = original
+    with _client_patch(client):
+        with pytest.raises(TrackingUnavailableError) as caught:
+            get_run("x", settings=_settings())
+    assert caught.value.__cause__ is original
+    assert "127.0.0.1" not in str(caught.value)
 
 
 # ---------------------------------------------------------------------------
