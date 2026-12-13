@@ -8,6 +8,7 @@ from typing import Any, Literal
 from services.api_client import ApiClient, ApiError
 
 Status = Literal["ok", "unavailable", "unknown"]
+OverallReadiness = Literal["healthy", "unhealthy", "unknown"]
 
 
 @dataclass
@@ -30,6 +31,23 @@ class InfraStatus:
         )
 
 
+def overall_readiness(status: InfraStatus) -> OverallReadiness:
+    """Derive overall readiness from dependency probes only.
+
+    - Healthy: every dependency reports ok.
+    - Unhealthy: at least one dependency reports unavailable.
+    - Unknown: readiness cannot be retrieved or fully interpreted.
+    """
+    deps = (status.postgres, status.minio, status.mlflow)
+    if any(dep == "unavailable" for dep in deps):
+        return "unhealthy"
+    if any(dep == "unknown" for dep in deps):
+        return "unknown"
+    if all(dep == "ok" for dep in deps):
+        return "healthy"
+    return "unknown"
+
+
 def fetch_infra_status(client: ApiClient | None = None) -> InfraStatus:
     """Probe /api/v1/health and /api/v1/ready."""
     client = client or ApiClient()
@@ -40,17 +58,22 @@ def fetch_infra_status(client: ApiClient | None = None) -> InfraStatus:
             status.api = "ok"
         else:
             status.api = "unavailable"
+            status.source = "api"
+            status.error = "Health endpoint did not report status=ok."
+            return status
     except ApiError as exc:
         status.api = "unavailable"
         status.error = exc.message
         status.source = "unavailable"
+        # Dependencies stay unknown — no reliable readiness without API.
         return status
 
     try:
         # FastAPI returns 503 when a dependency is down, with a ReadyResponse body.
         ready = client.get("/api/v1/ready", accept_statuses={503})
         if not isinstance(ready, dict):
-            status.postgres = status.minio = status.mlflow = "unavailable"
+            status.postgres = status.minio = status.mlflow = "unknown"
+            status.error = "Readiness endpoint returned an invalid or empty body."
             status.source = "api"
             return status
         status.postgres = _as_status(ready.get("postgres"))
@@ -58,8 +81,26 @@ def fetch_infra_status(client: ApiClient | None = None) -> InfraStatus:
         status.mlflow = _as_status(ready.get("mlflow"))
         status.raw = ready
         status.source = "api"
+        if any(
+            dep == "unknown"
+            for dep in (status.postgres, status.minio, status.mlflow)
+        ):
+            missing = [
+                name
+                for name, value in (
+                    ("postgres", status.postgres),
+                    ("minio", status.minio),
+                    ("mlflow", status.mlflow),
+                )
+                if value == "unknown"
+            ]
+            if missing and status.error is None:
+                status.error = (
+                    "Incomplete readiness payload for: " + ", ".join(missing)
+                )
     except ApiError as exc:
-        status.postgres = status.minio = status.mlflow = "unavailable"
+        # Connection/timeout/HTTP failure after health succeeded — cannot interpret.
+        status.postgres = status.minio = status.mlflow = "unknown"
         status.error = exc.message
         status.source = "api"
     return status
