@@ -36,13 +36,13 @@ def error_state(
 
 
 def loading_state(message: str = "Loading…") -> None:
-    with st.spinner(message):
-        st.markdown(
-            f"""
-            <div class="umo-state">
-              <h4>Loading</h4>
-              <p>{message}</p>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+    """Show a lightweight loading placeholder (caller may also use st.spinner)."""
+    st.markdown(
+        f"""
+        <div class="umo-state umo-state-loading">
+          <h4>Loading</h4>
+          <p>{message}</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )

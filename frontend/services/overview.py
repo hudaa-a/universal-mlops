@@ -34,13 +34,8 @@ def load_overview(
 
     if settings.preview_mode:
         raw = preview_overview()
-        infra = InfraStatus(
-            api="ok",
-            postgres="ok",
-            minio="ok",
-            mlflow="ok",
-            source="preview",
-        )
+        # Preview inventory/fixtures only — do not fabricate live dependency health.
+        infra = InfraStatus(source="preview")
         return OverviewData(
             source="preview",
             metrics=dict(raw["metrics"]),
@@ -198,6 +193,15 @@ def _normalize_run(item: Any) -> dict[str, Any]:
         return {"run_id": str(item)}
     info = item.get("info") if isinstance(item.get("info"), dict) else {}
     data = item.get("data") if isinstance(item.get("data"), dict) else {}
+    metrics_raw = data.get("metrics") if isinstance(data.get("metrics"), dict) else {}
+    params_raw = data.get("params") if isinstance(data.get("params"), dict) else {}
+    metrics: dict[str, float] = {}
+    for key, value in metrics_raw.items():
+        try:
+            metrics[str(key)] = float(value)
+        except (TypeError, ValueError):
+            continue
+    params = {str(k): str(v) for k, v in params_raw.items()}
     return {
         "run_id": item.get("run_id") or info.get("run_id") or info.get("runId"),
         "run_name": (
@@ -209,4 +213,6 @@ def _normalize_run(item: Any) -> dict[str, Any]:
         "experiment_id": item.get("experiment_id") or info.get("experiment_id"),
         "status": item.get("status") or info.get("status"),
         "start_time": item.get("start_time") or info.get("start_time") or info.get("startTime"),
+        "metrics": metrics,
+        "params": params,
     }

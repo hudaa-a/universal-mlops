@@ -9,6 +9,7 @@ _VARIANT = {
     "healthy": "success",
     "ready": "success",
     "finished": "success",
+    "completed": "success",
     "success": "success",
     "running": "info",
     "active": "accent",
@@ -46,8 +47,10 @@ def status_row(items: list[tuple[str, str]]) -> None:
     chips = []
     for name, status in items:
         chips.append(
-            f'<span style="color:#9AA8C7;font-size:0.8rem;margin-right:0.25rem">'
-            f"{name}</span>{badge_html(status)}"
+            '<span class="umo-status-item">'
+            f'<span class="umo-status-item-label">{name}</span>'
+            f"{badge_html(status)}"
+            "</span>"
         )
     st.markdown(
         f'<div class="umo-status-row">{"".join(chips)}</div>',

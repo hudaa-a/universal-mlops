@@ -7,14 +7,13 @@ import streamlit as st
 from config import NAV_ITEMS, get_settings
 from utils.session import get_current_page, set_current_page
 
-
-_ICON_PREFIX = {
-    "overview": "▣",
-    "datasets": "▦",
-    "experiments": "◈",
-    "runs": "▶",
-    "registry": "⬡",
-    "system_status": "◉",
+_NAV_MARK = {
+    "overview": "⌂",
+    "datasets": "▤",
+    "experiments": "⚗",
+    "runs": "▷",
+    "registry": "▣",
+    "system_status": "⌁",
 }
 
 
@@ -28,24 +27,26 @@ def render_sidebar() -> str:
             f"""
             <div class="umo-brand">
               <div class="umo-brand-mark">UM</div>
-              <div class="umo-brand-text">
+              <div>
                 <div class="umo-brand-title">{settings.app_name}</div>
-                <div class="umo-brand-subtitle">Control Plane</div>
+                <div class="umo-brand-subtitle">MLOps Control Plane</div>
               </div>
             </div>
             """,
             unsafe_allow_html=True,
         )
-        st.markdown('<div class="umo-nav-hint">Navigate</div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="umo-nav-hint">Workspace</div>',
+            unsafe_allow_html=True,
+        )
 
         for item in NAV_ITEMS:
             key = item["key"]
             label = item["label"]
-            icon = _ICON_PREFIX.get(key, "•")
+            mark = _NAV_MARK.get(key, "·")
             is_active = key == current
-            button_label = f"{icon}  {label}"
             clicked = st.button(
-                button_label,
+                f"{mark}  {label}",
                 key=f"nav_{key}",
                 use_container_width=True,
                 type="primary" if is_active else "secondary",
@@ -53,10 +54,5 @@ def render_sidebar() -> str:
             if clicked and key != current:
                 set_current_page(key)
                 st.rerun()
-
-        st.markdown("---")
-        api_host = settings.api_base_url.replace("https://", "").replace("http://", "")
-        mode = "Preview fixtures" if settings.preview_mode else "Live API"
-        st.caption(f"{mode}\n`{api_host}`")
 
     return get_current_page()

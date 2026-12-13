@@ -17,3 +17,8 @@ def section_header(title: str, subtitle: str | None = None) -> None:
         """,
         unsafe_allow_html=True,
     )
+
+
+def section_divider() -> None:
+    """Subtle horizontal rule between major page blocks."""
+    st.markdown('<hr class="umo-section-divider" />', unsafe_allow_html=True)

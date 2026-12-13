@@ -5,10 +5,10 @@ from __future__ import annotations
 import streamlit as st
 
 from components.badges import badge_html
-from components.header import page_header, preview_banner
+from components.header import control_header_meta, page_header, preview_banner
+from components.layout import bordered_panel, html_table, panel_header
 from components.sections import section_header
 from components.states import empty_state, error_state
-from components.tables import data_table
 from config import get_settings
 from services.api_client import ApiClient, ApiError
 from services.datasets import (
@@ -28,7 +28,11 @@ def render() -> None:
     settings = get_settings()
     page_header(
         "Datasets",
-        "Register, verify and browse dataset metadata through the API.",
+        "Data management workspace — register, verify, and download datasets.",
+        right_html=control_header_meta(
+            preview=settings.preview_mode,
+            api_base_url=settings.api_base_url,
+        ),
     )
 
     if "datasets_refresh" not in st.session_state:
@@ -78,20 +82,24 @@ def _consume_flash() -> None:
 def _render_upload_section(client: ApiClient) -> None:
     section_header("Upload dataset", "POST /api/v1/datasets")
     with st.form("dataset_upload_form", clear_on_submit=True):
-        name = st.text_input(
-            "Dataset name",
-            placeholder="e.g. customers-raw",
-            help="Required. Stored as dataset metadata.",
-        )
-        bucket = st.text_input(
-            "Bucket (optional)",
-            placeholder="Leave empty to use the API default bucket",
-        )
-        uploaded = st.file_uploader(
-            "CSV or Parquet file",
-            type=["csv", "parquet"],
-            help="Only .csv and .parquet are accepted (max 100 MiB on API).",
-        )
+        cols = st.columns(3)
+        with cols[0]:
+            name = st.text_input(
+                "Dataset name",
+                placeholder="e.g. customers-raw",
+                help="Required. Stored as dataset metadata.",
+            )
+        with cols[1]:
+            bucket = st.text_input(
+                "Bucket (optional)",
+                placeholder="Leave empty to use the API default bucket",
+            )
+        with cols[2]:
+            uploaded = st.file_uploader(
+                "CSV or Parquet file",
+                type=["csv", "parquet"],
+                help="Only .csv and .parquet are accepted (max 100 MiB on API).",
+            )
         submitted = st.form_submit_button("Upload & register", type="primary")
 
     if not submitted:
@@ -142,9 +150,10 @@ def _render_inventory_section(client: ApiClient) -> None:
             key="datasets_status_filter",
         )
     with controls[1]:
-        st.caption(
-            f"API · {client.base_url} · refresh "
-            f"#{st.session_state.datasets_refresh}"
+        st.text_input(
+            "Search name",
+            placeholder="Filter loaded datasets…",
+            key="datasets_search_query",
         )
     with controls[2]:
         if st.button("Refresh", use_container_width=True):
@@ -171,7 +180,17 @@ def _render_inventory_section(client: ApiClient) -> None:
         )
         return
 
-    _render_inventory(result.items, source_label="api", client=client)
+    query = str(st.session_state.get("datasets_search_query", "") or "").strip().lower()
+    items = result.items
+    if query:
+        items = [
+            item
+            for item in items
+            if query in item.name.lower()
+            or query in item.id.lower()
+            or query in (item.original_filename or "").lower()
+        ]
+    _render_inventory(items, source_label="api", client=client)
 
 
 def _render_inventory(
@@ -188,35 +207,32 @@ def _render_inventory(
         return
 
     rows = datasets_as_table_rows(items)
-    display_rows = []
+    html_rows = []
     for row in rows:
-        display_rows.append(
+        html_rows.append(
             {
                 "Name": row["name"],
-                "Status": row["status"],
+                "Status": badge_html(str(row["status"])),
                 "Format": row["format"],
-                "Size (bytes)": row["size_bytes"],
+                "Size": f"{row['size_bytes']:,} B" if row.get("size_bytes") is not None else "—",
                 "File": row["original_filename"],
                 "ID": short_id(str(row["id"]), keep=12),
                 "Created": format_timestamp(row["created_at"]),
             }
         )
-    data_table(
-        display_rows,
-        columns=[
-            "Name",
-            "Status",
-            "Format",
-            "Size (bytes)",
-            "File",
-            "ID",
-            "Created",
-        ],
-        empty_title="No datasets yet",
-        empty_message="Upload a CSV or Parquet file to get started.",
-    )
 
-    st.caption(f"Showing {len(items)} dataset(s) · source={source_label}")
+    inventory, detail = st.columns((1.35, 1), gap="medium")
+    with inventory:
+        with bordered_panel():
+            panel_header(
+                "Dataset inventory",
+                f"{len(items)} · source={source_label}",
+            )
+            html_table(
+                html_rows,
+                ["Name", "Status", "Format", "Size", "File", "ID", "Created"],
+                mono_columns=["ID", "Created", "Size"],
+            )
 
     options = {f"{item.name} · {short_id(item.id, keep=12)}": item for item in items}
     labels = list(options.keys())
@@ -228,15 +244,16 @@ def _render_inventory(
                 default_index = idx
                 break
 
-    choice = st.selectbox(
-        "Dataset details",
-        options=labels,
-        index=default_index,
-        key="datasets_detail_choice",
-    )
-    selected = options[choice]
-    st.session_state.datasets_selected_id = selected.id
-    _render_dataset_detail(selected, client=client)
+    with detail:
+        choice = st.selectbox(
+            "Dataset details",
+            options=labels,
+            index=default_index,
+            key="datasets_detail_choice",
+        )
+        selected = options[choice]
+        st.session_state.datasets_selected_id = selected.id
+        _render_dataset_detail(selected, client=client)
 
 
 def _render_dataset_detail(
@@ -248,28 +265,25 @@ def _render_dataset_detail(
     status_html = badge_html(dataset.status)
     st.markdown(
         f"""
-        <div class="umo-card">
-          <div style="display:flex;justify-content:space-between;gap:1rem;align-items:center">
+        <div class="umo-detail-panel">
+          <div class="umo-service-card-row">
             <div>
-              <div style="font-size:1.15rem;font-weight:700">{dataset.name}</div>
-              <div style="color:#6B7A99;font-size:0.8rem;margin-top:0.25rem;font-family:JetBrains Mono,monospace">
-                {dataset.id}
-              </div>
+              <div class="umo-service-card-title">{dataset.name}</div>
+              <div class="umo-mono" style="margin-top:0.2rem">{dataset.id}</div>
             </div>
             {status_html}
           </div>
-          <div style="margin-top:1rem;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0.75rem 1.25rem;color:#9AA8C7;font-size:0.9rem">
-            <div><span style="color:#6B7A99">Format</span><br/>{dataset.format}</div>
-            <div><span style="color:#6B7A99">Size</span><br/>{dataset.size_bytes:,} bytes</div>
-            <div><span style="color:#6B7A99">Original file</span><br/>{dataset.original_filename}</div>
-            <div><span style="color:#6B7A99">Content type</span><br/>{dataset.content_type}</div>
-            <div><span style="color:#6B7A99">Bucket</span><br/>{dataset.bucket}</div>
-            <div><span style="color:#6B7A99">Object key</span><br/>{dataset.object_key}</div>
-            <div style="grid-column:1 / -1"><span style="color:#6B7A99">SHA-256</span><br/>
-              <span style="font-family:JetBrains Mono,monospace;font-size:0.8rem;word-break:break-all">{dataset.checksum_sha256}</span>
-            </div>
-            <div><span style="color:#6B7A99">Created</span><br/>{format_timestamp(dataset.created_at)}</div>
-            <div><span style="color:#6B7A99">Updated</span><br/>{format_timestamp(dataset.updated_at)}</div>
+          <div class="umo-detail-grid">
+            <div><div class="umo-detail-label">Format</div>{dataset.format}</div>
+            <div><div class="umo-detail-label">Size</div>{dataset.size_bytes:,} bytes</div>
+            <div><div class="umo-detail-label">Original file</div>{dataset.original_filename}</div>
+            <div><div class="umo-detail-label">Content type</div>{dataset.content_type}</div>
+            <div><div class="umo-detail-label">Bucket</div>{dataset.bucket}</div>
+            <div><div class="umo-detail-label">Object key</div><span class="umo-mono">{dataset.object_key}</span></div>
+            <div style="grid-column:1 / -1"><div class="umo-detail-label">SHA-256</div>
+              <span class="umo-mono">{dataset.checksum_sha256}</span></div>
+            <div><div class="umo-detail-label">Created</div>{format_timestamp(dataset.created_at)}</div>
+            <div><div class="umo-detail-label">Updated</div>{format_timestamp(dataset.updated_at)}</div>
           </div>
         </div>
         """,

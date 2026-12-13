@@ -5,10 +5,10 @@ from __future__ import annotations
 import streamlit as st
 
 from components.badges import badge_html
-from components.header import page_header, preview_banner
+from components.header import control_header_meta, page_header, preview_banner
+from components.layout import bordered_panel, html_table, panel_header
 from components.sections import section_header
 from components.states import empty_state, error_state
-from components.tables import data_table
 from config import get_settings
 from services.api_client import ApiClient, ApiError
 from services.experiments import (
@@ -27,7 +27,11 @@ def render() -> None:
     settings = get_settings()
     page_header(
         "Experiments",
-        "Organize MLflow tracking workspaces and open associated runs.",
+        "Experiment tracking — create workspaces, inspect lifecycle, open runs.",
+        right_html=control_header_meta(
+            preview=settings.preview_mode,
+            api_base_url=settings.api_base_url,
+        ),
     )
 
     if "experiments_refresh" not in st.session_state:
@@ -77,20 +81,24 @@ def _consume_flash() -> None:
 def _render_create_section(client: ApiClient) -> None:
     section_header("Create experiment", "POST /api/v1/experiments")
     with st.form("experiment_create_form", clear_on_submit=True):
-        name = st.text_input(
-            "Experiment name",
-            placeholder="e.g. e2e_model_registry_demo",
-            help="Required. Must be unique in MLflow.",
-        )
-        artifact_location = st.text_input(
-            "Artifact location (optional)",
-            placeholder="Leave empty for the Tracking Server default",
-        )
-        tags_raw = st.text_input(
-            "Tags (optional)",
-            placeholder="key1=value1, key2=value2",
-            help="Comma-separated key=value pairs.",
-        )
+        cols = st.columns(3)
+        with cols[0]:
+            name = st.text_input(
+                "Experiment name",
+                placeholder="e.g. e2e_model_registry_demo",
+                help="Required. Must be unique in MLflow.",
+            )
+        with cols[1]:
+            artifact_location = st.text_input(
+                "Artifact location (optional)",
+                placeholder="Leave empty for the Tracking Server default",
+            )
+        with cols[2]:
+            tags_raw = st.text_input(
+                "Tags (optional)",
+                placeholder="key1=value1, key2=value2",
+                help="Comma-separated key=value pairs.",
+            )
         submitted = st.form_submit_button("Create experiment", type="primary")
 
     if not submitted:
@@ -185,13 +193,24 @@ def _render_inventory_section(client: ApiClient) -> None:
         }
         for row in rows
     ]
-    data_table(
-        display_rows,
-        columns=["Name", "Lifecycle", "ID", "Tags", "Created", "Updated"],
-        empty_title="No experiments yet",
-        empty_message="Create an experiment to get started.",
-    )
-    st.caption(f"Showing {len(filtered)} of {len(items)} experiment(s)")
+    inventory, detail = st.columns((1.3, 1), gap="medium")
+    with inventory:
+        with bordered_panel():
+            panel_header("Experiment inventory", f"{len(filtered)} of {len(items)}")
+            html_table(
+                [
+                    {
+                        "Name": row["Name"],
+                        "Lifecycle": badge_html(str(row["Lifecycle"])),
+                        "ID": row["ID"],
+                        "Created": row["Created"],
+                    }
+                    for row in display_rows
+                ],
+                ["Name", "Lifecycle", "ID", "Created"],
+                mono_columns=["ID", "Created"],
+                html_columns=["Lifecycle"],
+            )
 
     options = {
         f"{item.name} · {short_id(item.experiment_id, keep=12)}": item
@@ -206,15 +225,16 @@ def _render_inventory_section(client: ApiClient) -> None:
                 default_index = idx
                 break
 
-    choice = st.selectbox(
-        "Experiment details",
-        options=labels,
-        index=default_index,
-        key="experiments_detail_choice",
-    )
-    selected = options[choice]
-    st.session_state.experiments_selected_id = selected.experiment_id
-    _render_experiment_detail(selected, client=client)
+    with detail:
+        choice = st.selectbox(
+            "Experiment details",
+            options=labels,
+            index=default_index,
+            key="experiments_detail_choice",
+        )
+        selected = options[choice]
+        st.session_state.experiments_selected_id = selected.experiment_id
+        _render_experiment_detail(selected, client=client)
 
 
 def _render_experiment_detail(
@@ -240,22 +260,20 @@ def _render_experiment_detail(
     )
     st.markdown(
         f"""
-        <div class="umo-card">
-          <div style="display:flex;justify-content:space-between;gap:1rem;align-items:center">
+        <div class="umo-detail-panel">
+          <div class="umo-service-card-row">
             <div>
-              <div style="font-size:1.15rem;font-weight:700">{detail.name}</div>
-              <div style="color:#6B7A99;font-size:0.8rem;margin-top:0.25rem;font-family:JetBrains Mono,monospace">
-                {detail.experiment_id}
-              </div>
+              <div class="umo-service-card-title">{detail.name}</div>
+              <div class="umo-mono" style="margin-top:0.2rem">{detail.experiment_id}</div>
             </div>
             {status_html}
           </div>
-          <div style="margin-top:1rem;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0.75rem 1.25rem;color:#9AA8C7;font-size:0.9rem">
-            <div><span style="color:#6B7A99">Lifecycle</span><br/>{detail.lifecycle_stage or "—"}</div>
-            <div><span style="color:#6B7A99">Artifact location</span><br/>{detail.artifact_location or "—"}</div>
-            <div><span style="color:#6B7A99">Created</span><br/>{format_timestamp(detail.creation_time)}</div>
-            <div><span style="color:#6B7A99">Updated</span><br/>{format_timestamp(detail.last_update_time)}</div>
-            <div style="grid-column:1 / -1"><span style="color:#6B7A99">Tags</span><br/>{tags_html}</div>
+          <div class="umo-detail-grid">
+            <div><div class="umo-detail-label">Lifecycle</div>{detail.lifecycle_stage or "—"}</div>
+            <div><div class="umo-detail-label">Artifact location</div><span class="umo-mono">{detail.artifact_location or "—"}</span></div>
+            <div><div class="umo-detail-label">Created</div>{format_timestamp(detail.creation_time)}</div>
+            <div><div class="umo-detail-label">Updated</div>{format_timestamp(detail.last_update_time)}</div>
+            <div style="grid-column:1 / -1"><div class="umo-detail-label">Tags</div>{tags_html}</div>
           </div>
         </div>
         """,
