@@ -16,17 +16,20 @@ def metric_cards(
 
     Each item is ``(label, value, hint)``.
     """
-    cards = []
+    # Keep HTML compact: Streamlit markdown can break multi-line HTML blocks.
+    cards: list[str] = []
     for label, value, hint in items:
-        hint_html = f'<div class="umo-metric-hint">{hint}</div>' if hint else ""
+        safe_label = str(label)
+        safe_value = format_count(value)
+        hint_html = (
+            f'<div class="umo-metric-hint">{hint}</div>' if hint else ""
+        )
         cards.append(
-            f"""
-            <div class="umo-metric-card">
-              <div class="umo-metric-label">{label}</div>
-              <div class="umo-metric-value">{format_count(value)}</div>
-              {hint_html}
-            </div>
-            """
+            '<div class="umo-metric-card">'
+            f'<div class="umo-metric-label">{safe_label}</div>'
+            f'<div class="umo-metric-value">{safe_value}</div>'
+            f"{hint_html}"
+            "</div>"
         )
     st.markdown(
         f'<div class="umo-metric-grid">{"".join(cards)}</div>',
