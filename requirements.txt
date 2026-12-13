@@ -24,3 +24,8 @@ python-multipart==0.0.20
 
 # Client HTTP : TestClient Starlette 0.52.x (fastapi==0.128.4) et tests.
 httpx==0.28.1
+
+# Data Agent (Phase 1) : chargement / profiling / nettoyage tabulaires.
+# Versions alignées sur l'environnement de développement local validé.
+pandas==3.1.2
+pyarrow==26.0.1
