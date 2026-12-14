@@ -6,8 +6,9 @@ Public API
 ``build_pipeline_graph()``
 
 Agents are invoked only through their public entry points
-(``prepare_dataset``, ``train_model``, ``evaluate_qa``). Human approval
-and Kubernetes release are out of scope.
+(``prepare_dataset``, ``train_model``, ``evaluate_qa``) and the Quality
+Gate service (``evaluate_quality_gate``). Human approval and Kubernetes
+release are out of scope.
 """
 
 from orchestration.errors import OrchestrationError, OrchestrationValidationError
@@ -16,6 +17,7 @@ from orchestration.mapping import (
     build_qa_request,
     build_quality_gate_decision,
     build_training_request,
+    quality_gate_policy_from_spec,
 )
 from orchestration.state import (
     NodeExecutionMeta,
@@ -39,5 +41,6 @@ __all__ = [
     "build_qa_request",
     "build_quality_gate_decision",
     "build_training_request",
+    "quality_gate_policy_from_spec",
     "run_pipeline",
 ]

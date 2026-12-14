@@ -17,6 +17,7 @@ from typing import Any, Mapping
 
 from contracts.common import AgentError
 from contracts.gate import ReleaseRequest
+from db.config import PostgresSettings
 from release_agent.artifact import prepare_deployment_artifact
 from release_agent.errors import (
     ReleaseAgentError,
@@ -47,11 +48,13 @@ def release_model(
     request: ReleaseRequest | Mapping[str, Any],
     *,
     mlflow_settings: MlflowSettings | None = None,
+    postgres_settings: PostgresSettings | None = None,
     kube_settings: ReleaseKubeSettings | None = None,
     deployer: Deployer | None = None,
     artifact_dir: str | None = None,
     verify_registry: bool = True,
     promote_champion: bool = True,
+    require_persisted_authorization: bool = True,
 ) -> ReleaseResult:
     """Validate approval/gate/metadata, deploy to Kubernetes, optional promote.
 
@@ -61,6 +64,9 @@ def release_model(
         ``ReleaseRequest`` or mapping (invalid approval/gate → FAILED/ERROR).
     mlflow_settings:
         Optional Tracking settings for candidate verification.
+    postgres_settings:
+        Used to load persisted Quality Gate and human approval (required for
+        authorization when ``require_persisted_authorization`` is true).
     kube_settings:
         Optional Kubernetes settings (defaults to env via ``get_kube_settings``).
     deployer:
@@ -72,6 +78,9 @@ def release_model(
     promote_champion:
         When true and registry ids are present, set alias ``champion`` **after**
         a successful deploy (never before approval).
+    require_persisted_authorization:
+        When true (default), refuse deploy unless persisted gate+APPROVED
+        approval match the request. Client payloads alone cannot authorize.
     """
     pipeline_run_id = "unknown"
     request_id = "unknown"
@@ -81,7 +90,11 @@ def release_model(
         validated = coerce_release_request(request)
         pipeline_run_id = validated.pipeline_run_id
         request_id = validated.request_id
-        assert_gate_and_approval(validated)
+        assert_gate_and_approval(
+            validated,
+            postgres_settings=postgres_settings,
+            require_persisted=require_persisted_authorization,
+        )
 
         meta = verify_candidate_metadata(
             validated,

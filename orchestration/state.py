@@ -14,7 +14,9 @@ from contracts.qa import QAPolicy, QAReport
 from contracts.training import TrainingResult
 
 PipelineStatus = Literal["RUNNING", "SUCCEEDED", "FAILED", "ERROR"]
-PipelineNodeName = Literal["data", "training", "qa", "quality_gate"]
+# Graph node names must not collide with PipelineState keys (LangGraph rule).
+# The decision payload remains state key ``quality_gate``.
+PipelineNodeName = Literal["data", "training", "qa", "apply_gate"]
 
 
 class TrainingSpec(BaseModel):

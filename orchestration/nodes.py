@@ -201,7 +201,8 @@ def qa_node(state: PipelineState) -> dict[str, Any]:
 
 
 def quality_gate_node(state: PipelineState) -> dict[str, Any]:
-    """Apply the Quality Gate contract after a non-ERROR QA report."""
+    """Apply Quality Gate via ``evaluate_quality_gate`` after a non-ERROR QA report."""
+    runtime = state["runtime"]
     config = state["config"]
     qa_report = state.get("qa_report")
     started = _now()
@@ -209,11 +210,11 @@ def quality_gate_node(state: PipelineState) -> dict[str, Any]:
         finished = _now()
         return {
             "status": "ERROR",
-            "stopped_at": "quality_gate",
+            "stopped_at": "apply_gate",
             "finished_at": finished,
             "node_meta": _append_meta(
                 state,
-                node="quality_gate",
+                node="apply_gate",
                 request_id=None,
                 started_at=started,
                 finished_at=finished,
@@ -222,9 +223,13 @@ def quality_gate_node(state: PipelineState) -> dict[str, Any]:
             ),
         }
 
-    decision = build_quality_gate_decision(
+    evaluate_gate = runtime.get("evaluate_quality_gate") or build_quality_gate_decision
+    persist = bool(runtime.get("persist_quality_gate", True))
+    decision = evaluate_gate(
         qa_report,
         spec=config.quality_gate,
+        persist=persist,
+        postgres_settings=runtime.get("postgres_settings"),
     )
     finished = _now()
     final_status: PipelineStatus
@@ -240,7 +245,7 @@ def quality_gate_node(state: PipelineState) -> dict[str, Any]:
         "finished_at": finished,
         "node_meta": _append_meta(
             state,
-            node="quality_gate",
+            node="apply_gate",
             request_id=None,
             started_at=started,
             finished_at=finished,
@@ -272,5 +277,5 @@ def route_after_qa(state: PipelineState) -> str:
         return "end"
     if report.decision == "ERROR":
         return "end"
-    # PASS and FAIL both proceed to the Quality Gate.
-    return "quality_gate"
+    # PASS and FAIL both proceed to the Quality Gate node.
+    return "apply_gate"
