@@ -1,9 +1,13 @@
 """Build Scikit-learn estimators and compute task metrics.
 
-RandomForest is loaded from ``sklearn.ensemble._forest`` without executing
-``sklearn.ensemble`` package ``__init__``, which eagerly imports
-HistGradientBoosting native extensions that Smart App Control may block
-on some Windows hosts.
+On some Windows hosts Smart App Control blocks selected sklearn native
+extensions. This module therefore:
+
+- loads RandomForest from ``sklearn.ensemble._forest`` without executing
+  ``sklearn.ensemble`` ``__init__`` (avoids hist-GB DLLs);
+- loads Linear/LogisticRegression from ``_base`` / ``_logistic`` without
+  executing ``sklearn.linear_model`` ``__init__`` (avoids SGD /
+  ``_weight_vector`` DLLs).
 """
 
 from __future__ import annotations
@@ -15,7 +19,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
     f1_score,
@@ -53,6 +56,93 @@ def resolve_model_type(task_type: str, model_type: str | None) -> str:
     return name
 
 
+# Public names → submodule attribute. Omits Perceptron / SGD* (blocked DLLs).
+_LINEAR_MODEL_EXPORTS: dict[str, tuple[str, str]] = {
+    "ARDRegression": ("_bayes", "ARDRegression"),
+    "BayesianRidge": ("_bayes", "BayesianRidge"),
+    "ElasticNet": ("_coordinate_descent", "ElasticNet"),
+    "ElasticNetCV": ("_coordinate_descent", "ElasticNetCV"),
+    "GammaRegressor": ("_glm", "GammaRegressor"),
+    "HuberRegressor": ("_huber", "HuberRegressor"),
+    "Lars": ("_least_angle", "Lars"),
+    "LarsCV": ("_least_angle", "LarsCV"),
+    "Lasso": ("_coordinate_descent", "Lasso"),
+    "LassoCV": ("_coordinate_descent", "LassoCV"),
+    "LassoLars": ("_least_angle", "LassoLars"),
+    "LassoLarsCV": ("_least_angle", "LassoLarsCV"),
+    "LassoLarsIC": ("_least_angle", "LassoLarsIC"),
+    "LinearRegression": ("_base", "LinearRegression"),
+    "LogisticRegression": ("_logistic", "LogisticRegression"),
+    "LogisticRegressionCV": ("_logistic", "LogisticRegressionCV"),
+    "MultiTaskElasticNet": ("_coordinate_descent", "MultiTaskElasticNet"),
+    "MultiTaskElasticNetCV": ("_coordinate_descent", "MultiTaskElasticNetCV"),
+    "MultiTaskLasso": ("_coordinate_descent", "MultiTaskLasso"),
+    "MultiTaskLassoCV": ("_coordinate_descent", "MultiTaskLassoCV"),
+    "OrthogonalMatchingPursuit": ("_omp", "OrthogonalMatchingPursuit"),
+    "OrthogonalMatchingPursuitCV": ("_omp", "OrthogonalMatchingPursuitCV"),
+    "PoissonRegressor": ("_glm", "PoissonRegressor"),
+    "QuantileRegressor": ("_quantile", "QuantileRegressor"),
+    "RANSACRegressor": ("_ransac", "RANSACRegressor"),
+    "Ridge": ("_ridge", "Ridge"),
+    "RidgeCV": ("_ridge", "RidgeCV"),
+    "RidgeClassifier": ("_ridge", "RidgeClassifier"),
+    "RidgeClassifierCV": ("_ridge", "RidgeClassifierCV"),
+    "TheilSenRegressor": ("_theil_sen", "TheilSenRegressor"),
+    "TweedieRegressor": ("_glm", "TweedieRegressor"),
+    "enet_path": ("_coordinate_descent", "enet_path"),
+    "lars_path": ("_least_angle", "lars_path"),
+    "lars_path_gram": ("_least_angle", "lars_path_gram"),
+    "lasso_path": ("_coordinate_descent", "lasso_path"),
+    "orthogonal_mp": ("_omp", "orthogonal_mp"),
+    "orthogonal_mp_gram": ("_omp", "orthogonal_mp_gram"),
+    "ridge_regression": ("_ridge", "ridge_regression"),
+}
+
+
+def ensure_safe_sklearn_linear_model() -> None:
+    """Install a namespace ``sklearn.linear_model`` that skips SGD DLL imports.
+
+    Stock ``sklearn.linear_model`` eagerly imports Perceptron / SGD, which
+    pull ``_sgd_fast`` / ``_weight_vector``. Smart App Control may block
+    those on Windows. A lazy ``__getattr__`` exposes the rest of the public
+    API (needed by tree → neighbors → decomposition import chains).
+    """
+    import sklearn
+
+    lm_name = "sklearn.linear_model"
+    lm_path = Path(sklearn.__file__).resolve().parent / "linear_model"
+
+    existing = sys.modules.get(lm_name)
+    if existing is not None and getattr(existing, "_mlops_safe_linear", False):
+        return
+
+    pkg = types.ModuleType(lm_name)
+    pkg.__path__ = [str(lm_path)]  # type: ignore[attr-defined]
+    pkg.__file__ = str(lm_path / "__init__.py")
+    pkg.__package__ = lm_name
+    pkg._mlops_safe_linear = True  # type: ignore[attr-defined]
+    pkg.__all__ = list(_LINEAR_MODEL_EXPORTS)
+
+    def __getattr__(name: str) -> Any:
+        if name not in _LINEAR_MODEL_EXPORTS:
+            raise AttributeError(f"module {lm_name!r} has no attribute {name!r}")
+        submodule, attr = _LINEAR_MODEL_EXPORTS[name]
+        mod = importlib.import_module(f"{lm_name}.{submodule}")
+        value = getattr(mod, attr)
+        setattr(pkg, name, value)
+        return value
+
+    pkg.__getattr__ = __getattr__  # type: ignore[attr-defined]
+    sys.modules[lm_name] = pkg
+
+
+def _load_linear_model_classes() -> tuple[type, type]:
+    """Import Linear/LogisticRegression without loading blocked SGD extensions."""
+    ensure_safe_sklearn_linear_model()
+    lm = sys.modules["sklearn.linear_model"]
+    return lm.LinearRegression, lm.LogisticRegression
+
+
 def ensure_safe_sklearn_ensemble() -> None:
     """Install a namespace ``sklearn.ensemble`` that skips hist-GB DLL imports.
 
@@ -61,7 +151,12 @@ def ensure_safe_sklearn_ensemble() -> None:
     ``sklearn.ensemble`` (or ``mlflow.sklearn.save_model``) then fails.
     Pre-registering a namespace package lets ``_forest`` load without
     executing the stock ``__init__``.
+
+    Forest → tree → compose imports ``LinearRegression``, so the
+    linear-model shim must be installed first.
     """
+    ensure_safe_sklearn_linear_model()
+
     import sklearn
 
     ensemble_name = "sklearn.ensemble"
@@ -147,17 +242,19 @@ def build_estimator(
             ) from exc
 
     if model_type == "LogisticRegression":
+        _, logistic_cls = _load_linear_model_classes()
         merged.setdefault("random_state", random_seed)
         try:
-            return LogisticRegression(**merged)
+            return logistic_cls(**merged)
         except TypeError as exc:
             raise TrainingValidationError(
                 f"Invalid hyperparams for LogisticRegression: {exc}"
             ) from exc
 
     if model_type == "LinearRegression":
+        linear_cls, _ = _load_linear_model_classes()
         try:
-            return LinearRegression(**merged)
+            return linear_cls(**merged)
         except TypeError as exc:
             raise TrainingValidationError(
                 f"Invalid hyperparams for LinearRegression: {exc}"

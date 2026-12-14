@@ -132,6 +132,9 @@ log "Démarrage du Tracking Server MLflow 3.18.1 (artefacts proxifiés)…"
 # Pas de --default-artifact-root : les nouvelles expériences utilisent mlflow-artifacts:/
 # --workers 1 : évite le crash en boucle des workers Uvicorn dans Docker Desktop.
 # --allowed-hosts : requis avec --host 0.0.0.0 (middleware sécurité MLflow 3.5+).
+# host.minikube.internal : pods Minikube calling the host-published tracking port.
+DEFAULT_ALLOWED_HOSTS="localhost,localhost:*,127.0.0.1,127.0.0.1:*,mlflow,mlflow:*,[::1],host.minikube.internal,host.minikube.internal:*"
+MLFLOW_ALLOWED_HOSTS="${MLFLOW_ALLOWED_HOSTS:-${DEFAULT_ALLOWED_HOSTS}}"
 exec mlflow server \
   --backend-store-uri "${BACKEND_STORE_URI}" \
   --artifacts-destination "${ARTIFACTS_DESTINATION}" \
@@ -139,4 +142,4 @@ exec mlflow server \
   --host "${MLFLOW_HOST}" \
   --port "${MLFLOW_SERVER_PORT}" \
   --workers 1 \
-  --allowed-hosts "localhost,localhost:*,127.0.0.1,127.0.0.1:*,mlflow,mlflow:*,[::1]"
+  --allowed-hosts "${MLFLOW_ALLOWED_HOSTS}"

@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Never deploy from CI. Workflows only validate code / image build.
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Run unit tests
+        # Default pytest.ini excludes integration/persistence.
+        run: python -m pytest tests/unit -q --tb=short
+
+  model-server-image:
+    name: Build model-server image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build model-server (no push / no deploy)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./docker/model-server
+          file: ./docker/model-server/Dockerfile
+          push: false
+          tags: mlops-model-server:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  integration-tests:
+    name: Integration tests (manual / services required)
+    runs-on: ubuntu-latest
+    # Opt-in only: needs Compose Postgres/MinIO/MLflow and SQL migrations.
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'run-integration') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Run integration tests
+        run: |
+          python -m pytest -o "addopts=" -m "integration and not persistence" tests/integration -q --tb=short
+        env:
+          # Callers must provide secrets via repository environment when enabling this job.
+          MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}

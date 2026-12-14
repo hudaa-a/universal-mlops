@@ -26,8 +26,9 @@ Fichier de référence : `docker/mlflow/VERSIONS.txt`.
   `--serve-artifacts`. Pas de `--default-artifact-root` contradictoire.
 - **Workers** : `--workers 1` (évite le crash Uvicorn multi-workers sous Docker
   Desktop).
-- **Sécurité Host** : `--allowed-hosts` inclut `127.0.0.1:*` et `localhost:*`
-  pour les clients Windows via le port publié.
+- **Sécurité Host** : `--allowed-hosts` inclut `127.0.0.1:*`, `localhost:*`,
+  et `host.minikube.internal:*` (pods Minikube via le port hôte publié).
+  Surcharge possible avec `MLFLOW_ALLOWED_HOSTS`.
 - **Credentials MinIO** : uniquement dans le service `mlflow` (compte dédié,
   pas `MINIO_ROOT_*`).
 - **Publication** : `127.0.0.1:${MLFLOW_PORT}:5000`.

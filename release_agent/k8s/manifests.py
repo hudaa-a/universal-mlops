@@ -24,8 +24,13 @@ def render_deployment_documents(
     *,
     namespace: str,
     container_image: str,
+    mlflow_tracking_uri: str,
 ) -> list[dict[str, Any]]:
     """Return Deployment + Service documents for ``kubectl apply -f -``."""
+    tracking = (mlflow_tracking_uri or "").strip()
+    if not tracking:
+        raise ValueError("mlflow_tracking_uri is required for model pods.")
+
     name = deployment_name(request)
     labels = {
         "app": "mlops-model",
@@ -38,6 +43,7 @@ def render_deployment_documents(
         "mlops.universal/processed-dataset-id": request.processed_dataset_id,
         "mlops.universal/approver": request.human_approval.approver,
         "mlops.universal/policy-id": request.quality_gate.policy_id,
+        "mlops.universal/mlflow-tracking-uri": tracking,
     }
     if request.registered_model_name:
         annotations["mlops.universal/registered-model"] = request.registered_model_name
@@ -73,6 +79,10 @@ def render_deployment_documents(
                                 {
                                     "name": "MODEL_URI",
                                     "value": request.model_uri,
+                                },
+                                {
+                                    "name": "MLFLOW_TRACKING_URI",
+                                    "value": tracking,
                                 },
                                 {
                                     "name": "MLFLOW_RUN_ID",
