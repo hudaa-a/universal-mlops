@@ -41,6 +41,19 @@ from tracking.errors import (
     TrackingUnavailableError,
     TrackingValidationError,
 )
+from human_approval.errors import (
+    HumanApprovalConflictError,
+    HumanApprovalNotEligibleError,
+    HumanApprovalNotFoundError,
+    HumanApprovalPersistenceError,
+    HumanApprovalValidationError,
+)
+from quality_gate.errors import (
+    QualityGateConflictError,
+    QualityGateNotFoundError,
+    QualityGatePersistenceError,
+    QualityGateValidationError,
+)
 
 # Ordre : types les plus spécifiques d'abord pour ``map_domain_exception``.
 _DOMAIN_MAP: tuple[tuple[type[BaseException], int, str], ...] = (
@@ -50,11 +63,18 @@ _DOMAIN_MAP: tuple[tuple[type[BaseException], int, str], ...] = (
     (ArtifactNotFoundError, 404, "not_found"),
     (RegisteredModelNotFoundError, 404, "not_found"),
     (ModelVersionNotFoundError, 404, "not_found"),
+    (HumanApprovalNotFoundError, 404, "not_found"),
+    (QualityGateNotFoundError, 404, "not_found"),
     (DatasetConflictError, 409, "conflict"),
     (DatasetIntegrityError, 409, "integrity_error"),
+    (HumanApprovalConflictError, 409, "conflict"),
+    (QualityGateConflictError, 409, "conflict"),
+    (HumanApprovalNotEligibleError, 409, "not_eligible"),
     (DatasetValidationError, 422, "validation_error"),
     (TrackingValidationError, 422, "validation_error"),
     (ModelArtifactValidationError, 422, "validation_error"),
+    (HumanApprovalValidationError, 422, "validation_error"),
+    (QualityGateValidationError, 422, "validation_error"),
     (DatasetRegistrationError, 500, "registration_failed"),
     (DatabaseConfigurationError, 503, "configuration_error"),
     (StorageConfigurationError, 503, "configuration_error"),
@@ -62,6 +82,8 @@ _DOMAIN_MAP: tuple[tuple[type[BaseException], int, str], ...] = (
     (DatabaseConnectionError, 503, "dependency_unavailable"),
     (StorageError, 503, "dependency_unavailable"),
     (TrackingUnavailableError, 503, "dependency_unavailable"),
+    (HumanApprovalPersistenceError, 503, "dependency_unavailable"),
+    (QualityGatePersistenceError, 503, "dependency_unavailable"),
     (DatasetRepositoryError, 500, "internal_error"),
     (DatasetServiceError, 500, "internal_error"),
     (TrackingError, 500, "internal_error"),
