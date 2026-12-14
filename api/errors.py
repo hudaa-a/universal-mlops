@@ -31,6 +31,21 @@ from model_artifacts.errors import (
     ModelVersionNotFoundError,
     RegisteredModelNotFoundError,
 )
+from orchestration.errors import OrchestrationError, OrchestrationValidationError
+from pipeline_runs.errors import (
+    PipelineRunConflictError,
+    PipelineRunError,
+    PipelineRunNotFoundError,
+    PipelineRunPersistenceError,
+    PipelineRunValidationError,
+)
+from quality_gate.errors import (
+    QualityGateConflictError,
+    QualityGateError,
+    QualityGateNotFoundError,
+    QualityGatePersistenceError,
+    QualityGateValidationError,
+)
 from storage.client import StorageError
 from storage.config import StorageConfigurationError
 from tracking.errors import (
@@ -50,11 +65,18 @@ _DOMAIN_MAP: tuple[tuple[type[BaseException], int, str], ...] = (
     (ArtifactNotFoundError, 404, "not_found"),
     (RegisteredModelNotFoundError, 404, "not_found"),
     (ModelVersionNotFoundError, 404, "not_found"),
+    (PipelineRunNotFoundError, 404, "not_found"),
+    (QualityGateNotFoundError, 404, "not_found"),
     (DatasetConflictError, 409, "conflict"),
     (DatasetIntegrityError, 409, "integrity_error"),
+    (PipelineRunConflictError, 409, "conflict"),
+    (QualityGateConflictError, 409, "conflict"),
     (DatasetValidationError, 422, "validation_error"),
     (TrackingValidationError, 422, "validation_error"),
     (ModelArtifactValidationError, 422, "validation_error"),
+    (PipelineRunValidationError, 422, "validation_error"),
+    (OrchestrationValidationError, 422, "validation_error"),
+    (QualityGateValidationError, 422, "validation_error"),
     (DatasetRegistrationError, 500, "registration_failed"),
     (DatabaseConfigurationError, 503, "configuration_error"),
     (StorageConfigurationError, 503, "configuration_error"),
@@ -66,6 +88,11 @@ _DOMAIN_MAP: tuple[tuple[type[BaseException], int, str], ...] = (
     (DatasetServiceError, 500, "internal_error"),
     (TrackingError, 500, "internal_error"),
     (ModelArtifactError, 500, "internal_error"),
+    (PipelineRunPersistenceError, 500, "internal_error"),
+    (QualityGatePersistenceError, 500, "internal_error"),
+    (PipelineRunError, 500, "internal_error"),
+    (OrchestrationError, 500, "internal_error"),
+    (QualityGateError, 500, "internal_error"),
 )
 
 
