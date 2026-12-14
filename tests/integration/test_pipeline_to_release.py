@@ -226,6 +226,7 @@ def test_full_backend_pipeline_blocks_then_releases_with_persisted_approval(
             kubeconfig_path=None,
             context=None,
             container_image="mlops-model-server:local",
+            mlflow_tracking_uri="http://host.minikube.internal:5000",
         ),
     )
     assert blocked.status == "FAILED"
@@ -282,6 +283,7 @@ def test_full_backend_pipeline_blocks_then_releases_with_persisted_approval(
             kubeconfig_path=None,
             context=None,
             container_image="mlops-model-server:local",
+            mlflow_tracking_uri="http://host.minikube.internal:5000",
         ),
     )
     assert released.status == "SUCCEEDED"

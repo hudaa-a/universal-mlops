@@ -131,7 +131,10 @@ class KubectlDeployer:
         deployment_name: str,
     ) -> DeployOutcome:
         previous = self.current_revision(deployment_name)
-        payload = json.dumps(documents)
+        # kubectl rejects a bare JSON array; wrap as a v1 List.
+        payload = json.dumps(
+            {"apiVersion": "v1", "kind": "List", "items": documents}
+        )
         args = self._base_args() + ["apply", "-f", "-"]
         if self.settings.dry_run:
             args.extend(["--dry-run=server"])

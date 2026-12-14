@@ -200,6 +200,7 @@ def test_release_model_deploys_only_when_persisted_approved(
             kubeconfig_path=None,
             context=None,
             container_image="mlops-model-server:local",
+            mlflow_tracking_uri="http://host.minikube.internal:5000",
             dry_run=False,
         ),
     )

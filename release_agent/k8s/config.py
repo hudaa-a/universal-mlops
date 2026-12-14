@@ -21,6 +21,7 @@ class ReleaseKubeSettings:
     kubeconfig_path: str | None
     context: str | None
     container_image: str
+    mlflow_tracking_uri: str
     dry_run: bool = False
 
     def client_env(self) -> dict[str, str]:
@@ -43,6 +44,8 @@ def get_kube_settings(
     - ``RELEASE_KUBECONFIG`` (path; unset → kubectl default discovery)
     - ``RELEASE_K8S_CONTEXT``
     - ``RELEASE_K8S_CONTAINER_IMAGE`` (default: ``mlops-model-server:local``)
+    - ``RELEASE_MLFLOW_TRACKING_URI`` (preferred) or ``MLFLOW_TRACKING_URI``
+      (injected into pods so ``runs:/`` URIs resolve)
     - ``RELEASE_K8S_DRY_RUN`` (``true``/``1``/``yes`` → server-side dry-run)
     """
     env = environ if environ is not None else dict(os.environ)
@@ -58,6 +61,16 @@ def get_kube_settings(
     if not image:
         raise ReleaseConfigurationError("RELEASE_K8S_CONTAINER_IMAGE is empty.")
 
+    tracking = (
+        (env.get("RELEASE_MLFLOW_TRACKING_URI") or "").strip()
+        or (env.get("MLFLOW_TRACKING_URI") or "").strip()
+    )
+    if not tracking:
+        raise ReleaseConfigurationError(
+            "RELEASE_MLFLOW_TRACKING_URI or MLFLOW_TRACKING_URI is required "
+            "so pods can resolve MODEL_URI (runs:/…)."
+        )
+
     dry_raw = (env.get("RELEASE_K8S_DRY_RUN") or "false").strip().lower()
     dry_run = dry_raw in {"1", "true", "yes", "on"}
 
@@ -66,5 +79,6 @@ def get_kube_settings(
         kubeconfig_path=kubeconfig,
         context=context,
         container_image=image,
+        mlflow_tracking_uri=tracking,
         dry_run=dry_run,
     )

@@ -111,12 +111,14 @@ def release_model(
             validated,
             namespace=settings.namespace,
             container_image=settings.container_image,
+            mlflow_tracking_uri=settings.mlflow_tracking_uri,
             output_dir=out_dir,
         )
         documents = render_deployment_documents(
             validated,
             namespace=settings.namespace,
             container_image=settings.container_image,
+            mlflow_tracking_uri=settings.mlflow_tracking_uri,
         )
         name = deployment_name(validated)
 
