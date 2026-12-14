@@ -8,7 +8,7 @@ from components.header import control_header_meta, page_header
 from components.states import empty_state, error_state
 from config import get_settings
 from services.api_client import ApiClient, ApiError
-from services.pipelines import get_pipeline_run, list_pipeline_runs
+from services.pipelines import PipelineRunView, get_pipeline_run, list_pipeline_runs
 
 
 def render() -> None:
@@ -22,14 +22,16 @@ def render() -> None:
         ),
     )
     st.caption(
-        "GET /api/v1/pipelines/runs (summary) · "
-        "GET /api/v1/pipelines/runs/{pipeline_run_id} (full detail)."
+        "List returns summaries (status/times). Load a pipeline_run_id for QA, "
+        "Quality Gate eligibility, and node_meta. Start runs via "
+        "POST /api/v1/pipelines/runs (include quality_gate.release_eligible=true "
+        "for an approvable gate)."
     )
 
     if settings.preview_mode:
         empty_state(
             title="Preview mode",
-            message="Pipeline monitoring requires Houda's live Pipeline API.",
+            message="Pipeline monitoring requires a live Pipeline API.",
         )
         return
 
@@ -38,24 +40,21 @@ def render() -> None:
         "Lookup pipeline_run_id",
         key="pipelines_lookup_id",
     )
-    c1, c2 = st.columns(2)
+    c1, c2, c3 = st.columns(3)
     with c1:
         lookup = st.button("Load pipeline", type="primary", key="pipelines_load")
     with c2:
         refresh_list = st.button(
             "List recent runs", type="secondary", key="pipelines_list"
         )
+    with c3:
+        if st.button("Clear", type="secondary", key="pipelines_clear"):
+            st.session_state.pop("pipelines_listed_ids", None)
+            st.session_state.pop("pipelines_detail_id", None)
+            st.rerun()
 
     if lookup and pipeline_id.strip():
-        try:
-            run = get_pipeline_run(client, pipeline_id.strip())
-            _render_pipeline(run)
-        except ApiError as exc:
-            error_state(
-                title="Pipeline API unavailable or not found",
-                message=str(exc),
-            )
-        return
+        st.session_state.pipelines_detail_id = pipeline_id.strip()
 
     if refresh_list:
         try:
@@ -63,9 +62,7 @@ def render() -> None:
         except ApiError as exc:
             error_state(
                 title="Pipeline list unavailable",
-                message=(
-                    f"{exc} — confirm Houda exposed GET /api/v1/pipelines/runs."
-                ),
+                message=str(exc),
             )
             return
         if not listing.items:
@@ -74,14 +71,16 @@ def render() -> None:
                 message="No runs returned by the Pipeline API.",
             )
             return
+        st.session_state.pipelines_listed_ids = [
+            item.pipeline_run_id for item in listing.items
+        ]
         st.dataframe(
             [
                 {
                     "pipeline_run_id": item.pipeline_run_id,
                     "status": item.status,
                     "stopped_at": item.stopped_at,
-                    "qa": item.qa_decision,
-                    "gate_eligible": item.gate_release_eligible,
+                    "started_at": item.started_at,
                     "finished_at": item.finished_at,
                 }
                 for item in listing.items
@@ -89,22 +88,55 @@ def render() -> None:
             use_container_width=True,
             hide_index=True,
         )
+        st.caption("Select a run below to load QA / Quality Gate detail.")
+
+    listed = st.session_state.get("pipelines_listed_ids") or []
+    if listed and not (lookup and pipeline_id.strip()):
+        pick = st.selectbox(
+            "Open detail from last list",
+            options=listed,
+            key="pipelines_list_pick",
+        )
+        if st.button("Load selected", type="primary", key="pipelines_load_pick"):
+            st.session_state.pipelines_detail_id = pick
+
+    detail_id = st.session_state.get("pipelines_detail_id")
+    if detail_id:
+        try:
+            run = get_pipeline_run(client, str(detail_id))
+            _render_pipeline(run)
+        except ApiError as exc:
+            error_state(
+                title="Pipeline API unavailable or not found",
+                message=str(exc),
+            )
         return
 
-    empty_state(
-        title="Select a pipeline",
-        message="Enter a pipeline_run_id or list recent runs from Houda's API.",
-    )
+    if not refresh_list and not listed:
+        empty_state(
+            title="Select a pipeline",
+            message=(
+                "Enter a pipeline_run_id, or list recent runs from the Pipeline API."
+            ),
+        )
 
 
-def _render_pipeline(run) -> None:
+def _render_pipeline(run: PipelineRunView) -> None:
     st.markdown(f"### `{run.pipeline_run_id}`")
     st.markdown(
         f"**Status:** `{run.status}` · **stopped_at:** `{run.stopped_at}`"
     )
+    eligible = run.gate_release_eligible
+    eligible_note = (
+        "approvable"
+        if eligible is True
+        else "not eligible for human approval"
+        if eligible is False
+        else "gate missing in payload"
+    )
     st.markdown(
         f"**QA:** `{run.qa_decision}` · **Gate eligible:** "
-        f"`{run.gate_release_eligible}` · **Gate QA:** `{run.gate_qa_decision}`"
+        f"`{eligible}` ({eligible_note}) · **Gate QA:** `{run.gate_qa_decision}`"
     )
     if run.run_id or run.model_uri:
         st.code(

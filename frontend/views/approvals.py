@@ -26,6 +26,12 @@ def render() -> None:
             api_base_url=settings.api_base_url,
         ),
     )
+    st.caption(
+        "Create PENDING only after a persisted eligible Quality Gate "
+        "(pipeline POST must set ``quality_gate.release_eligible: true`` when "
+        "QA PASS). Decide uses FRONTEND_APPROVAL_API_KEY → X-Approval-Api-Key; "
+        "approver is audit-only."
+    )
 
     if settings.preview_mode:
         empty_state(
@@ -33,6 +39,13 @@ def render() -> None:
             message="Approval actions require a live FastAPI backend.",
         )
         return
+
+    if not settings.approval_api_key:
+        st.warning(
+            "FRONTEND_APPROVAL_API_KEY is unset. Listing and create still work; "
+            "Approve/Reject will fail until the key matches server "
+            "APPROVAL_DECIDE_API_KEY."
+        )
 
     client = ApiClient(settings)
     status_filter = st.selectbox(
@@ -53,13 +66,22 @@ def render() -> None:
                 key="approvals_create_id",
             )
             if st.button("Create approval request", key="approvals_create_btn"):
-                try:
-                    created = create_approval(client, new_id.strip())
-                    st.success(
-                        f"Created {created.status} for {created.pipeline_run_id}"
-                    )
-                except ApiError as exc:
-                    error_state(title="Create failed", message=str(exc))
+                cleaned = new_id.strip()
+                if not cleaned:
+                    st.error("pipeline_run_id is required.")
+                else:
+                    try:
+                        created = create_approval(client, cleaned)
+                        st.success(
+                            f"Created {created.status} for {created.pipeline_run_id}"
+                        )
+                        st.session_state.approvals_status_filter = "PENDING"
+                        st.session_state.approvals_selected_id = (
+                            created.pipeline_run_id
+                        )
+                        st.rerun()
+                    except ApiError as exc:
+                        error_state(title="Create failed", message=str(exc))
 
     try:
         listing = list_approvals(client, status=status_filter)  # type: ignore[arg-type]
@@ -67,7 +89,7 @@ def render() -> None:
         error_state(
             title="Approvals API unavailable",
             message=(
-                f"{exc} — ensure Houda registered approvals_router and "
+                f"{exc} — ensure approvals_router is registered and "
                 "sql/003 is applied."
             ),
         )
@@ -76,7 +98,10 @@ def render() -> None:
     if not listing.items:
         empty_state(
             title=f"No {status_filter} approvals",
-            message="Create a request after an eligible Quality Gate decision.",
+            message=(
+                "Create a request after an eligible Quality Gate decision "
+                "(release_eligible=true)."
+            ),
         )
         return
 
@@ -93,9 +118,13 @@ def render() -> None:
     ]
     st.dataframe(rows, use_container_width=True, hide_index=True)
 
+    options = [item.pipeline_run_id for item in listing.items]
+    current = st.session_state.get("approvals_selected_id")
+    if current not in options:
+        st.session_state.approvals_selected_id = options[0]
     selected = st.selectbox(
         "Select pipeline_run_id",
-        options=[item.pipeline_run_id for item in listing.items],
+        options=options,
         key="approvals_selected_id",
     )
     try:
@@ -111,7 +140,8 @@ def render() -> None:
     st.code(
         f"run_id={detail.run_id}\n"
         f"model_uri={detail.model_uri}\n"
-        f"processed_dataset_id={detail.processed_dataset_id}",
+        f"processed_dataset_id={detail.processed_dataset_id}\n"
+        f"quality_gate_decision_id={detail.quality_gate_decision_id}",
         language="text",
     )
 
@@ -120,6 +150,11 @@ def render() -> None:
             st.info(
                 f"Decided by {detail.decision.approver} "
                 f"(approved={detail.decision.approved})"
+                + (
+                    f" · {detail.decision.comment}"
+                    if detail.decision.comment
+                    else ""
+                )
             )
         return
 

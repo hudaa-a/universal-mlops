@@ -46,7 +46,8 @@ def validate_upload_filename(filename: str | None) -> str:
     """Validate upload basename against API-supported suffixes."""
     if filename is None or not str(filename).strip():
         raise ApiError("Upload file name is missing.")
-    safe = Path(str(filename)).name.strip()
+    # Normalize Windows separators so basename works on Linux CI too.
+    safe = Path(str(filename).replace("\\", "/")).name.strip()
     if not safe or safe in {".", ".."}:
         raise ApiError("Upload file name is invalid.")
     suffix = Path(safe).suffix.lower()
