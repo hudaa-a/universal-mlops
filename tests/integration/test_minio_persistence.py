@@ -9,12 +9,17 @@ Seul l'objet de test sous mlops-tests/pytest/... est supprimé.
 À lancer seul, pas en parallèle avec d'autres tests MinIO.
 """
 
+from __future__ import annotations
+
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from minio import Minio
 from minio.error import S3Error
+from urllib3.exceptions import HTTPError as Urllib3HTTPError
 
 from storage.client import (
     StorageError,
@@ -32,10 +37,121 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 PROBE_CONTENT = "id,note\n1,marqueur avant redemarrage\n"
 RESTART_DEADLINE_SECONDS = 60
 
+# MinIO Python SDK talks HTTP via urllib3 (no botocore in this project).
+# Transient types observed when the server is restarting / unreachable:
+# MaxRetryError, ProtocolError, NewConnectionError (all under Urllib3HTTPError),
+# plus stdlib ConnectionError / TimeoutError (and ConnectionRefusedError).
+_TRANSIENT_CONNECTIVITY_TYPES: tuple[type[BaseException], ...] = (
+    Urllib3HTTPError,
+    ConnectionError,
+    TimeoutError,
+)
+
+# S3 application errors that must not be retried as "MinIO still starting".
+_PERMANENT_S3_CODES = frozenset(
+    {
+        "AccessDenied",
+        "InvalidAccessKeyId",
+        "SignatureDoesNotMatch",
+        "InvalidArgument",
+        "AuthorizationHeaderMalformed",
+        "InvalidBucketName",
+    }
+)
+
 pytestmark = [pytest.mark.integration, pytest.mark.persistence]
 
 
-def _cleanup(client, object_name: str, settings: MinioSettings) -> None:
+class ObjectMissingAfterRestartError(Exception):
+    """MinIO answered but the probe object is absent (persistence failure)."""
+
+
+class MinioRestartWaitTimeoutError(Exception):
+    """Connectivity never recovered before the restart deadline."""
+
+
+def _iter_exception_chain(exc: BaseException):
+    """Yield ``exc`` then its ``__cause__`` / ``__context__`` chain."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        yield current
+        seen.add(id(current))
+        nxt = current.__cause__
+        if nxt is None:
+            nxt = current.__context__
+        current = nxt
+
+
+def is_transient_minio_connectivity_error(exc: BaseException) -> bool:
+    """Return True only for temporary transport failures during restart.
+
+    Permanent S3 auth/config errors (and StorageError wrapping them) are
+    not treated as transient. botocore is not used by ``storage.client``.
+    """
+    saw_permanent_s3 = False
+    saw_transient = False
+    for item in _iter_exception_chain(exc):
+        if isinstance(item, S3Error) and item.code in _PERMANENT_S3_CODES:
+            saw_permanent_s3 = True
+        if isinstance(item, _TRANSIENT_CONNECTIVITY_TYPES):
+            saw_transient = True
+    if saw_permanent_s3:
+        return False
+    return saw_transient
+
+
+def wait_for_object_after_minio_restart(
+    *,
+    settings: MinioSettings,
+    object_name: str,
+    bucket: str,
+    deadline_seconds: float = RESTART_DEADLINE_SECONDS,
+    sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
+    get_client_fn: Callable[[MinioSettings], Minio] = get_client,
+    object_exists_fn: Callable[..., bool] = object_exists,
+) -> Minio:
+    """Poll until the object exists or fail with a clear error.
+
+    - Retries only transient connectivity errors until ``deadline_seconds``.
+    - On a successful MinIO response with ``exists is False``, raises
+      ``ObjectMissingAfterRestartError`` (does not keep waiting).
+    - Re-raises permanent auth/config/storage errors immediately.
+    """
+    deadline = monotonic() + deadline_seconds
+    while monotonic() < deadline:
+        try:
+            client = get_client_fn(settings)
+            exists = object_exists_fn(
+                client,
+                object_name,
+                bucket=bucket,
+                settings=settings,
+            )
+        except Exception as exc:
+            if is_transient_minio_connectivity_error(exc):
+                sleep(1)
+                continue
+            raise
+
+        if exists:
+            return client
+
+        raise ObjectMissingAfterRestartError(
+            "MinIO a répondu après le redémarrage mais l'objet "
+            f"{bucket!r}/{object_name!r} est absent. "
+            "Le volume minio_data n'a pas été supprimé."
+        )
+
+    raise MinioRestartWaitTimeoutError(
+        "MinIO n'a pas accepté de lecture dans les "
+        f"{deadline_seconds} secondes après le redémarrage. "
+        "Le volume minio_data n'a pas été supprimé."
+    )
+
+
+def _cleanup(client: Minio, object_name: str, settings: MinioSettings) -> None:
     remove_object(
         client,
         object_name,
@@ -118,31 +234,17 @@ def test_object_survives_minio_restart(
                 f"Code {completed.returncode}. {detail}"
             )
 
-        deadline = time.monotonic() + RESTART_DEADLINE_SECONDS
-        after_exists = False
-        while time.monotonic() < deadline:
-            try:
-                client = get_client(settings)
-                after_exists = object_exists(
-                    client,
-                    object_name,
-                    bucket=TEST_BUCKET,
-                    settings=settings,
-                )
-                if after_exists:
-                    break
-            except StorageError:
-                time.sleep(1)
-                continue
-            time.sleep(1)
-        else:
-            pytest.fail(
-                "MinIO n'a pas accepté de lecture dans les "
-                f"{RESTART_DEADLINE_SECONDS} secondes après le redémarrage. "
-                "Le volume minio_data n'a pas été supprimé."
+        try:
+            client = wait_for_object_after_minio_restart(
+                settings=settings,
+                object_name=object_name,
+                bucket=TEST_BUCKET,
             )
+        except ObjectMissingAfterRestartError as exc:
+            pytest.fail(str(exc))
+        except MinioRestartWaitTimeoutError as exc:
+            pytest.fail(str(exc))
 
-        assert after_exists is True
         download_file(
             client,
             object_name,
