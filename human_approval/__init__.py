@@ -5,6 +5,7 @@ Public API
 ``create_approval_request(gate) -> ApprovalRequest`` (status PENDING)
 ``submit_approval_decision(pipeline_run_id, *, approved, approver) -> HumanApproval``
 ``get_approval_request(pipeline_run_id) -> ApprovalRequest``
+``list_approval_requests(*, status="PENDING") -> list[ApprovalRequest]``
 ``is_release_ready(pipeline_run_id) -> bool``
 ``build_release_request(pipeline_run_id) -> ReleaseRequest``
 
@@ -26,6 +27,7 @@ from human_approval.service import (
     create_approval_request,
     get_approval_request,
     is_release_ready,
+    list_approval_requests,
     submit_approval_decision,
 )
 
@@ -42,5 +44,6 @@ __all__ = [
     "create_approval_request",
     "get_approval_request",
     "is_release_ready",
+    "list_approval_requests",
     "submit_approval_decision",
 ]

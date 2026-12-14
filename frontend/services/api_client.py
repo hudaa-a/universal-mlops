@@ -64,6 +64,7 @@ class ApiClient:
         params: dict[str, Any] | None = None,
         data: dict[str, Any] | None = None,
         files: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
         accept_statuses: set[int] | None = None,
         upload: bool = False,
     ) -> Any:
@@ -77,6 +78,7 @@ class ApiClient:
                     params=params,
                     data=data,
                     files=files,
+                    headers=headers,
                 )
         except httpx.TimeoutException as exc:
             limit = (
@@ -130,12 +132,14 @@ class ApiClient:
         path: str,
         *,
         json: dict[str, Any] | list[Any] | None = None,
+        headers: dict[str, str] | None = None,
         accept_statuses: set[int] | None = None,
     ) -> Any:
         return self.request(
             "POST",
             path,
             json=json,
+            headers=headers,
             accept_statuses=accept_statuses,
         )
 

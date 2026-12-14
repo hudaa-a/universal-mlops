@@ -24,6 +24,17 @@ from human_approval.models import ApprovalRequest, ApprovalRequestStatus
 from quality_gate.repository import get_by_pipeline_run_id as get_gate_row
 
 
+_REQUEST_SELECT = """
+    SELECT r.id, r.pipeline_run_id, r.quality_gate_decision_id,
+           r.status, r.run_id, r.model_uri, r.processed_dataset_id,
+           r.created_at, r.updated_at,
+           a.approval_json
+    FROM human_approval_requests r
+    LEFT JOIN human_approvals a
+      ON a.request_id = r.id
+"""
+
+
 def get_request_by_pipeline_run_id(
     conn: Connection,
     pipeline_run_id: str,
@@ -31,16 +42,7 @@ def get_request_by_pipeline_run_id(
     """Return the approval request (with decision if present), or ``None``."""
     try:
         row = conn.execute(
-            """
-            SELECT r.id, r.pipeline_run_id, r.quality_gate_decision_id,
-                   r.status, r.run_id, r.model_uri, r.processed_dataset_id,
-                   r.created_at, r.updated_at,
-                   a.approval_json
-            FROM human_approval_requests r
-            LEFT JOIN human_approvals a
-              ON a.request_id = r.id
-            WHERE r.pipeline_run_id = %s
-            """,
+            _REQUEST_SELECT + " WHERE r.pipeline_run_id = %s",
             (pipeline_run_id,),
         ).fetchone()
     except PsycopgError as exc:
@@ -50,6 +52,49 @@ def get_request_by_pipeline_run_id(
     if row is None:
         return None
     return _row_to_request(row)
+
+
+def list_requests_by_status(
+    conn: Connection,
+    *,
+    status: ApprovalRequestStatus | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[ApprovalRequest]:
+    """List approval requests, optionally filtered by status.
+
+    Ordered by ``created_at`` descending (newest first).
+    """
+    if limit < 1 or limit > 200:
+        raise HumanApprovalPersistenceError(
+            "limit must be between 1 and 200."
+        )
+    if offset < 0:
+        raise HumanApprovalPersistenceError("offset must be >= 0.")
+    if status is not None and status not in {"PENDING", "APPROVED", "REJECTED"}:
+        raise HumanApprovalPersistenceError(
+            f"Unsupported approval status: {status!r}."
+        )
+
+    try:
+        if status is None:
+            rows = conn.execute(
+                _REQUEST_SELECT
+                + " ORDER BY r.created_at DESC LIMIT %s OFFSET %s",
+                (limit, offset),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                _REQUEST_SELECT
+                + " WHERE r.status = %s"
+                + " ORDER BY r.created_at DESC LIMIT %s OFFSET %s",
+                (status, limit, offset),
+            ).fetchall()
+    except PsycopgError as exc:
+        raise HumanApprovalPersistenceError(
+            "Liste de human_approval_requests impossible."
+        ) from exc
+    return [_row_to_request(row) for row in rows]
 
 
 def create_request_from_gate(

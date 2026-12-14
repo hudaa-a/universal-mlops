@@ -46,6 +46,9 @@ class FrontendSettings:
     api_timeout_seconds: float
     api_connect_timeout_seconds: float
     api_upload_timeout_seconds: float
+    # Same secret as server APPROVAL_DECIDE_API_KEY (local/dev only).
+    # Never commit real values. Used only for X-Approval-Api-Key.
+    approval_api_key: str | None = None
     app_name: str = "Universal MLOps"
     app_tagline: str = "Enterprise experiment tracking & model operations"
 
@@ -65,12 +68,15 @@ def get_settings() -> FrontendSettings:
         timeout,
         _env_float("FRONTEND_API_UPLOAD_TIMEOUT_SECONDS", 120.0),
     )
+    raw_key = os.getenv("FRONTEND_APPROVAL_API_KEY")
+    approval_key = raw_key.strip() if raw_key and raw_key.strip() else None
     return FrontendSettings(
         api_base_url=base,
         preview_mode=_env_bool("FRONTEND_PREVIEW_MODE", default=False),
         api_timeout_seconds=timeout,
         api_connect_timeout_seconds=connect,
         api_upload_timeout_seconds=upload,
+        approval_api_key=approval_key,
     )
 
 
@@ -79,6 +85,8 @@ NAV_ITEMS: tuple[dict[str, str], ...] = (
     {"key": "datasets", "label": "Datasets", "icon": "dataset"},
     {"key": "experiments", "label": "Experiments", "icon": "science"},
     {"key": "runs", "label": "Runs", "icon": "play_circle"},
+    {"key": "pipelines", "label": "Pipelines", "icon": "account_tree"},
+    {"key": "approvals", "label": "Approvals", "icon": "verified"},
     {"key": "registry", "label": "Model Registry", "icon": "inventory_2"},
     {"key": "system_status", "label": "System Status", "icon": "monitor_heart"},
 )
@@ -88,6 +96,8 @@ PAGE_TITLES: dict[str, str] = {
     "datasets": "Datasets",
     "experiments": "Experiments",
     "runs": "Runs",
+    "pipelines": "Pipelines",
+    "approvals": "Approvals",
     "registry": "Model Registry",
     "system_status": "System Status",
 }
