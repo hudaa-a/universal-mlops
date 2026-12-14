@@ -1,4 +1,4 @@
-"""Pre-deploy validation: contracts, gate, approval, MLflow metadata."""
+"""Pre-deploy validation: contracts, persisted gate/approval, MLflow metadata."""
 
 from __future__ import annotations
 
@@ -7,12 +7,18 @@ from typing import Any, Mapping
 from pydantic import ValidationError
 
 from contracts.gate import HumanApproval, QualityGateDecision, ReleaseRequest
+from db.config import PostgresSettings
+from db.connection import DatabaseConnectionError, connect
+from human_approval.errors import HumanApprovalPersistenceError
+from human_approval.repository import get_request_by_pipeline_run_id
 from model_artifacts.errors import (
     ModelArtifactError,
     ModelVersionNotFoundError,
     RegisteredModelNotFoundError,
 )
 from model_artifacts.registry import get_model_version
+from quality_gate.errors import QualityGatePersistenceError
+from quality_gate.repository import get_by_pipeline_run_id as get_gate_row
 from release_agent.errors import (
     ReleaseApprovalError,
     ReleaseGateError,
@@ -49,8 +55,28 @@ def coerce_release_request(
         raise ReleaseValidationError(message) from exc
 
 
-def assert_gate_and_approval(request: ReleaseRequest) -> None:
-    """Re-check gate eligibility and explicit approval (defense in depth)."""
+def assert_gate_and_approval(
+    request: ReleaseRequest,
+    *,
+    postgres_settings: PostgresSettings | None = None,
+    require_persisted: bool = True,
+) -> None:
+    """Refuse deploy unless gate + approval are authorized.
+
+    When ``require_persisted`` is true (default), client-supplied
+    ``quality_gate`` / ``human_approval`` payloads are **not** sufficient:
+    the persisted Quality Gate decision and APPROVED human approval for
+    ``pipeline_run_id`` must match. PENDING, REJECTED, or missing rows block
+    release.
+    """
+    _assert_request_payload_consistency(request)
+    if require_persisted:
+        _assert_persisted_authorization(
+            request, postgres_settings=postgres_settings
+        )
+
+
+def _assert_request_payload_consistency(request: ReleaseRequest) -> None:
     gate: QualityGateDecision = request.quality_gate
     approval: HumanApproval = request.human_approval
 
@@ -88,6 +114,104 @@ def assert_gate_and_approval(request: ReleaseRequest) -> None:
         )
 
 
+def _assert_persisted_authorization(
+    request: ReleaseRequest,
+    *,
+    postgres_settings: PostgresSettings | None,
+) -> None:
+    pipeline_run_id = request.pipeline_run_id
+    try:
+        with connect(postgres_settings) as conn:
+            gate_row = get_gate_row(conn, pipeline_run_id)
+            approval_row = get_request_by_pipeline_run_id(conn, pipeline_run_id)
+    except DatabaseConnectionError as exc:
+        raise ReleaseValidationError(
+            f"Cannot verify persisted authorization: {exc}"
+        ) from exc
+    except (QualityGatePersistenceError, HumanApprovalPersistenceError) as exc:
+        raise ReleaseValidationError(
+            f"Cannot verify persisted authorization: {exc}"
+        ) from exc
+
+    if gate_row is None:
+        raise ReleaseGateError(
+            "No persisted Quality Gate decision for "
+            f"pipeline_run_id={pipeline_run_id!r}; deployment refused."
+        )
+    stored_gate = gate_row.decision
+    if not stored_gate.release_eligible:
+        raise ReleaseGateError(
+            "Persisted Quality Gate is not release_eligible; deployment refused."
+        )
+    if stored_gate.qa_decision != "PASS":
+        raise ReleaseGateError(
+            "Persisted Quality Gate qa_decision="
+            f"{stored_gate.qa_decision!r} blocks release."
+        )
+    if (
+        stored_gate.run_id != request.run_id
+        or stored_gate.model_uri != request.model_uri
+        or stored_gate.processed_dataset_id != request.processed_dataset_id
+    ):
+        raise ReleaseValidationError(
+            "Release candidate does not match the persisted Quality Gate."
+        )
+    if (
+        request.quality_gate.release_eligible != stored_gate.release_eligible
+        or request.quality_gate.qa_decision != stored_gate.qa_decision
+        or request.quality_gate.run_id != stored_gate.run_id
+        or request.quality_gate.model_uri != stored_gate.model_uri
+        or request.quality_gate.processed_dataset_id
+        != stored_gate.processed_dataset_id
+    ):
+        raise ReleaseGateError(
+            "Client QualityGateDecision does not match the persisted decision."
+        )
+
+    if approval_row is None:
+        raise ReleaseApprovalError(
+            "No persisted human approval request for "
+            f"pipeline_run_id={pipeline_run_id!r}; deployment refused."
+        )
+    if approval_row.status == "PENDING":
+        raise ReleaseApprovalError(
+            "Human approval is still PENDING; deployment refused."
+        )
+    if approval_row.status == "REJECTED":
+        raise ReleaseApprovalError(
+            "Human approval was REJECTED; deployment refused."
+        )
+    if approval_row.status != "APPROVED":
+        raise ReleaseApprovalError(
+            f"Human approval status={approval_row.status!r} blocks release."
+        )
+    if approval_row.decision is None or not approval_row.decision.approved:
+        raise ReleaseApprovalError(
+            "Persisted human approval is not approved; deployment refused."
+        )
+    if approval_row.decision.approved_at is None:
+        raise ReleaseApprovalError(
+            "Persisted human approval is missing approved_at; deployment refused."
+        )
+    if (
+        approval_row.run_id != request.run_id
+        or approval_row.model_uri != request.model_uri
+        or approval_row.processed_dataset_id != request.processed_dataset_id
+    ):
+        raise ReleaseValidationError(
+            "Release candidate does not match the persisted approval request."
+        )
+    # Client payload must not invent a stronger approval than persistence.
+    if not request.human_approval.approved:
+        raise ReleaseApprovalError(
+            "Client human_approval.approved is false; deployment refused."
+        )
+    if request.human_approval.approver != approval_row.decision.approver:
+        raise ReleaseApprovalError(
+            "Client human_approval.approver does not match the persisted decision."
+        )
+
+
 def verify_candidate_metadata(
     request: ReleaseRequest,
     *,
@@ -107,8 +231,6 @@ def verify_candidate_metadata(
 
     status = (run.info.status or "").upper()
     if status not in {"FINISHED", "RUNNING"}:
-        # Prefer FINISHED; RUNNING is unusual for release but not auto-fail
-        # if artifacts already logged — still require FINISHED for v1.
         if status != "FINISHED":
             raise ReleaseMetadataError(
                 f"MLflow run status must be FINISHED for release (got {status})."
@@ -139,7 +261,6 @@ def verify_candidate_metadata(
             )
         source = getattr(version, "source", None) or ""
         if source and request.model_uri not in source and source != request.model_uri:
-            # Allow exact match or source containing the runs:/ uri.
             if source != request.model_uri:
                 raise ReleaseMetadataError(
                     "Registry model version source does not match model_uri."

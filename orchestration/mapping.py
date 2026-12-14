@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
 from contracts.data import DataAgentResult
 from contracts.gate import QualityGateDecision
 from contracts.qa import QAEvaluationRequest, QAPolicy, QAReport
 from contracts.training import TrainingRequest, TrainingResult
+from db.config import PostgresSettings
 from orchestration.errors import OrchestrationValidationError
 from orchestration.state import PipelineRunConfig, QualityGateSpec, TrainingSpec
+from quality_gate.policy import QualityGatePolicy
+from quality_gate.service import evaluate_quality_gate
 
 
 def build_training_request(
@@ -75,37 +76,36 @@ def build_qa_request(
     )
 
 
+def quality_gate_policy_from_spec(spec: QualityGateSpec) -> QualityGatePolicy:
+    """Map orchestrator ``QualityGateSpec`` to the Quality Gate service policy.
+
+    ``spec.release_eligible`` becomes ``grant_on_qa_pass``: eligibility is
+    granted only when QA PASS **and** the orchestrator explicitly opts in.
+    """
+    return QualityGatePolicy(
+        policy_id=spec.policy_id,
+        grant_on_qa_pass=bool(spec.release_eligible),
+    )
+
+
 def build_quality_gate_decision(
     qa_report: QAReport,
     *,
     spec: QualityGateSpec,
+    persist: bool = False,
+    postgres_settings: PostgresSettings | None = None,
 ) -> QualityGateDecision:
-    """Map QA report to an explicit Quality Gate decision.
+    """Evaluate QA via ``quality_gate.evaluate_quality_gate`` (no local logic).
 
-    Eligibility defaults to false. When QA is PASS, ``spec.release_eligible``
-    is applied as the explicit gate decision. When QA is FAIL, eligibility
-    remains false.
+    Persistence is optional so unit tests can run without PostgreSQL.
     """
     if qa_report.decision == "ERROR":
         raise OrchestrationValidationError(
             "Quality Gate must not run when QA decision is ERROR."
         )
-
-    release_eligible = False
-    if qa_report.decision == "PASS":
-        release_eligible = bool(spec.release_eligible)
-
-    reasons: list[str] | None = None
-    if qa_report.decision == "PASS" and not release_eligible:
-        reasons = [
-            "Quality Gate denied release eligibility despite QA PASS "
-            f"(policy_id={spec.policy_id})."
-        ]
-
-    return QualityGateDecision.from_qa_report(
+    return evaluate_quality_gate(
         qa_report,
-        policy_id=spec.policy_id,
-        release_eligible=release_eligible,
-        reasons=reasons,
-        decided_at=datetime.now(timezone.utc),
+        policy=quality_gate_policy_from_spec(spec),
+        persist=persist,
+        postgres_settings=postgres_settings,
     )

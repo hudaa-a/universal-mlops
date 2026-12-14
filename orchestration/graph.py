@@ -35,7 +35,8 @@ def build_pipeline_graph() -> Any:
     graph.add_node("data", data_node)
     graph.add_node("training", training_node)
     graph.add_node("qa", qa_node)
-    graph.add_node("quality_gate", quality_gate_node)
+    # Node id must not collide with state key ``quality_gate``.
+    graph.add_node("apply_gate", quality_gate_node)
 
     graph.add_edge(START, "data")
     graph.add_conditional_edges(
@@ -51,9 +52,9 @@ def build_pipeline_graph() -> Any:
     graph.add_conditional_edges(
         "qa",
         route_after_qa,
-        {"quality_gate": "quality_gate", "end": END},
+        {"apply_gate": "apply_gate", "end": END},
     )
-    graph.add_edge("quality_gate", END)
+    graph.add_edge("apply_gate", END)
     return graph.compile()
 
 
@@ -66,13 +67,16 @@ def run_pipeline(
     prepare_dataset_fn: Callable[..., Any] | None = None,
     train_model_fn: Callable[..., Any] | None = None,
     evaluate_qa_fn: Callable[..., Any] | None = None,
+    evaluate_quality_gate_fn: Callable[..., Any] | None = None,
+    persist_quality_gate: bool = True,
     verify_mlflow_run: bool = True,
     verify_dataset: bool = True,
 ) -> PipelineResult:
     """Execute Data → Training → QA → Quality Gate and return ``PipelineResult``.
 
-    Agent callables default to the real public APIs and may be injected in
-    unit tests. Does not perform human approval or Kubernetes release.
+    The Quality Gate node calls ``quality_gate.evaluate_quality_gate`` (via
+    ``build_quality_gate_decision``) and persists when ``persist_quality_gate``
+    is true. Human approval and Kubernetes release remain out of scope.
     """
     if not isinstance(config, PipelineRunConfig):
         config = PipelineRunConfig.model_validate(config)
@@ -85,6 +89,8 @@ def run_pipeline(
         "prepare_dataset": prepare_dataset_fn or prepare_dataset,
         "train_model": train_model_fn or train_model,
         "evaluate_qa": evaluate_qa_fn or evaluate_qa,
+        "evaluate_quality_gate": evaluate_quality_gate_fn,
+        "persist_quality_gate": persist_quality_gate,
         "verify_mlflow_run": verify_mlflow_run,
         "verify_dataset": verify_dataset,
     }
