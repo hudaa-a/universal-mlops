@@ -7,6 +7,7 @@ production. Other agents must not import or reuse these settings.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 from dataclasses import dataclass
 
@@ -23,6 +24,8 @@ class ReleaseKubeSettings:
     container_image: str
     mlflow_tracking_uri: str
     dry_run: bool = False
+    # Optional pod hostAliases IP for host.minikube.internal (local fallback).
+    host_alias_ip: str | None = None
 
     def client_env(self) -> dict[str, str]:
         """Environment fragment for kubectl subprocess (no password fields)."""
@@ -47,6 +50,8 @@ def get_kube_settings(
     - ``RELEASE_MLFLOW_TRACKING_URI`` (preferred) or ``MLFLOW_TRACKING_URI``
       (injected into pods so ``runs:/`` URIs resolve)
     - ``RELEASE_K8S_DRY_RUN`` (``true``/``1``/``yes`` → server-side dry-run)
+    - ``RELEASE_K8S_HOST_ALIAS_IP`` (optional IPv4 for ``hostAliases``;
+      unset/empty → no aliases; never defaulted to a Docker Desktop gateway)
     """
     env = environ if environ is not None else dict(os.environ)
     namespace = (env.get("RELEASE_K8S_NAMESPACE") or "mlops-release").strip()
@@ -73,6 +78,10 @@ def get_kube_settings(
 
     dry_raw = (env.get("RELEASE_K8S_DRY_RUN") or "false").strip().lower()
     dry_run = dry_raw in {"1", "true", "yes", "on"}
+    host_alias_ip = _optional_ipv4(
+        env.get("RELEASE_K8S_HOST_ALIAS_IP"),
+        name="RELEASE_K8S_HOST_ALIAS_IP",
+    )
 
     return ReleaseKubeSettings(
         namespace=namespace,
@@ -81,4 +90,22 @@ def get_kube_settings(
         container_image=image,
         mlflow_tracking_uri=tracking,
         dry_run=dry_run,
+        host_alias_ip=host_alias_ip,
     )
+
+
+def _optional_ipv4(raw: str | None, *, name: str) -> str | None:
+    """Return a normalized IPv4 string, or ``None`` when unset/blank."""
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    try:
+        return str(ipaddress.IPv4Address(cleaned))
+    except (ipaddress.AddressValueError, ValueError) as exc:
+        raise ReleaseConfigurationError(
+            f"{name} must be a valid IPv4 address when set "
+            f"(got {cleaned!r}). Prefer CoreDNS for host.minikube.internal "
+            "when available; leave this unset in other environments."
+        ) from exc

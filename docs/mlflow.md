@@ -29,6 +29,11 @@ Fichier de référence : `docker/mlflow/VERSIONS.txt`.
 - **Sécurité Host** : `--allowed-hosts` inclut `127.0.0.1:*`, `localhost:*`,
   et `host.minikube.internal:*` (pods Minikube via le port hôte publié).
   Surcharge possible avec `MLFLOW_ALLOWED_HOSTS`.
+  Après un pull qui modifie `entrypoint.sh`, reconstruire l'image :
+  `docker compose up -d --build mlflow`.
+- **DNS pods → Tracking** : préférer CoreDNS pour `host.minikube.internal`.
+  Sinon, fallback optionnel Release Agent : `RELEASE_K8S_HOST_ALIAS_IP`
+  (IPv4, sans défaut dans le code ; laisser vide hors besoin local).
 - **Credentials MinIO** : uniquement dans le service `mlflow` (compte dédié,
   pas `MINIO_ROOT_*`).
 - **Publication** : `127.0.0.1:${MLFLOW_PORT}:5000`.

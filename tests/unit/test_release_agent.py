@@ -320,11 +320,48 @@ def test_get_kube_settings_from_env(monkeypatch):
         "RELEASE_MLFLOW_TRACKING_URI",
         "http://host.minikube.internal:5000",
     )
+    monkeypatch.delenv("RELEASE_K8S_HOST_ALIAS_IP", raising=False)
     settings = get_kube_settings()
     assert settings.namespace == "ns-a"
     assert settings.dry_run is True
     assert settings.container_image == "img:1"
     assert settings.mlflow_tracking_uri == "http://host.minikube.internal:5000"
+    assert settings.host_alias_ip is None
+
+
+def test_get_kube_settings_host_alias_empty_is_none(monkeypatch):
+    monkeypatch.setenv("RELEASE_K8S_CONTAINER_IMAGE", "img:1")
+    monkeypatch.setenv(
+        "RELEASE_MLFLOW_TRACKING_URI",
+        "http://host.minikube.internal:5000",
+    )
+    monkeypatch.setenv("RELEASE_K8S_HOST_ALIAS_IP", "  ")
+    settings = get_kube_settings()
+    assert settings.host_alias_ip is None
+
+
+def test_get_kube_settings_host_alias_valid_ipv4(monkeypatch):
+    monkeypatch.setenv("RELEASE_K8S_CONTAINER_IMAGE", "img:1")
+    monkeypatch.setenv(
+        "RELEASE_MLFLOW_TRACKING_URI",
+        "http://host.minikube.internal:5000",
+    )
+    monkeypatch.setenv("RELEASE_K8S_HOST_ALIAS_IP", "192.0.2.10")
+    settings = get_kube_settings()
+    assert settings.host_alias_ip == "192.0.2.10"
+
+
+def test_get_kube_settings_host_alias_invalid_rejected(monkeypatch):
+    from release_agent.errors import ReleaseConfigurationError
+
+    monkeypatch.setenv("RELEASE_K8S_CONTAINER_IMAGE", "img:1")
+    monkeypatch.setenv(
+        "RELEASE_MLFLOW_TRACKING_URI",
+        "http://host.minikube.internal:5000",
+    )
+    monkeypatch.setenv("RELEASE_K8S_HOST_ALIAS_IP", "not-an-ip")
+    with pytest.raises(ReleaseConfigurationError, match="IPv4"):
+        get_kube_settings()
 
 
 def test_release_result_contract_local():

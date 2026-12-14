@@ -112,6 +112,7 @@ def release_model(
             namespace=settings.namespace,
             container_image=settings.container_image,
             mlflow_tracking_uri=settings.mlflow_tracking_uri,
+            host_alias_ip=settings.host_alias_ip,
             output_dir=out_dir,
         )
         documents = render_deployment_documents(
@@ -119,6 +120,7 @@ def release_model(
             namespace=settings.namespace,
             container_image=settings.container_image,
             mlflow_tracking_uri=settings.mlflow_tracking_uri,
+            host_alias_ip=settings.host_alias_ip,
         )
         name = deployment_name(validated)
 
