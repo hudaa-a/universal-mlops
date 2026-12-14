@@ -218,9 +218,15 @@ class ApiClient:
                 message = raw_message.strip()
             if isinstance(raw_error, str) and raw_error.strip():
                 error_code = raw_error.strip()
-            # FastAPI validation envelope without our ErrorBody.
-            if message is None and "detail" in payload:
-                message = _safe_detail_message(payload.get("detail"))
+            # FastAPI validation / HTTPException envelope without flat ErrorBody.
+            if "detail" in payload:
+                detail = payload.get("detail")
+                if message is None:
+                    message = _safe_detail_message(detail)
+                if error_code is None and isinstance(detail, dict):
+                    nested = detail.get("error")
+                    if isinstance(nested, str) and nested.strip():
+                        error_code = nested.strip()
 
         if not message:
             message = f"API request failed with status {response.status_code}."
@@ -234,6 +240,14 @@ class ApiClient:
 def _safe_detail_message(detail: Any) -> str | None:
     if isinstance(detail, str) and detail.strip():
         return detail.strip()[:240]
+    # FastAPI HTTPException(detail={error, message}) — e.g. approval decide 401/503.
+    if isinstance(detail, dict):
+        raw_message = detail.get("message")
+        if isinstance(raw_message, str) and raw_message.strip():
+            return raw_message.strip()[:240]
+        raw_error = detail.get("error")
+        if isinstance(raw_error, str) and raw_error.strip():
+            return raw_error.strip()[:240]
     if isinstance(detail, list) and detail:
         first = detail[0]
         if isinstance(first, dict):

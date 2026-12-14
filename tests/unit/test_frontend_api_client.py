@@ -108,6 +108,31 @@ def test_api_error_body_message_preferred():
     assert caught.value.message == "Aucun dataset pour l'identifiant x."
 
 
+def test_api_error_nested_http_exception_detail():
+    """Decide endpoint returns FastAPI detail={error, message}."""
+    client = ApiClient(_settings())
+    fake = MagicMock()
+    fake.request.return_value = _response(
+        status_code=401,
+        json_body={
+            "detail": {
+                "error": "unauthorized",
+                "message": "Invalid or missing approval API key.",
+            }
+        },
+    )
+    with patch("services.api_client.httpx.Client") as ctor:
+        ctor.return_value.__enter__.return_value = fake
+        with pytest.raises(ApiError) as caught:
+            client.post(
+                "/api/v1/approvals/x/decide",
+                json={"approved": True, "approver": "a"},
+            )
+    assert caught.value.status_code == 401
+    assert caught.value.error_code == "unauthorized"
+    assert "approval API key" in caught.value.message
+
+
 def test_post_multipart_sends_files():
     client = ApiClient(_settings())
     fake = MagicMock()
