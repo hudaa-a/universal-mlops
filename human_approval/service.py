@@ -33,10 +33,11 @@ from human_approval.errors import (
     HumanApprovalPersistenceError,
     HumanApprovalValidationError,
 )
-from human_approval.models import ApprovalRequest
+from human_approval.models import ApprovalRequest, ApprovalRequestStatus
 from human_approval.repository import (
     create_request_from_gate,
     get_request_by_pipeline_run_id,
+    list_requests_by_status,
     record_decision,
 )
 from quality_gate.errors import QualityGateNotFoundError
@@ -154,6 +155,29 @@ def get_approval_request(
             f"No approval request for pipeline_run_id={cleaned!r}."
         )
     return request
+
+
+def list_approval_requests(
+    *,
+    status: ApprovalRequestStatus | None = "PENDING",
+    limit: int = 50,
+    offset: int = 0,
+    postgres_settings: PostgresSettings | None = None,
+) -> list[ApprovalRequest]:
+    """List approval requests filtered by status (default PENDING)."""
+    if status is not None and status not in {"PENDING", "APPROVED", "REJECTED"}:
+        raise HumanApprovalValidationError(
+            "status must be PENDING, APPROVED, REJECTED, or omitted."
+        )
+    try:
+        with connect(postgres_settings) as conn:
+            return list_requests_by_status(
+                conn, status=status, limit=limit, offset=offset
+            )
+    except HumanApprovalPersistenceError:
+        raise
+    except DatabaseConnectionError as exc:
+        raise HumanApprovalPersistenceError(str(exc)) from exc
 
 
 def is_release_ready(

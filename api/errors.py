@@ -24,6 +24,13 @@ from datasets.repository import (
     DatasetRepositoryError,
     DatasetValidationError,
 )
+from human_approval.errors import (
+    HumanApprovalConflictError,
+    HumanApprovalNotEligibleError,
+    HumanApprovalNotFoundError,
+    HumanApprovalPersistenceError,
+    HumanApprovalValidationError,
+)
 from model_artifacts.errors import (
     ArtifactNotFoundError,
     ModelArtifactError,
@@ -58,6 +65,7 @@ from tracking.errors import (
 )
 
 # Ordre : types les plus spécifiques d'abord pour ``map_domain_exception``.
+# Includes Pipeline API (Houda) and Human Approval / Quality Gate (Sabrine).
 _DOMAIN_MAP: tuple[tuple[type[BaseException], int, str], ...] = (
     (DatasetNotFoundError, 404, "not_found"),
     (ExperimentNotFoundError, 404, "not_found"),
@@ -65,15 +73,19 @@ _DOMAIN_MAP: tuple[tuple[type[BaseException], int, str], ...] = (
     (ArtifactNotFoundError, 404, "not_found"),
     (RegisteredModelNotFoundError, 404, "not_found"),
     (ModelVersionNotFoundError, 404, "not_found"),
+    (HumanApprovalNotFoundError, 404, "not_found"),
     (PipelineRunNotFoundError, 404, "not_found"),
     (QualityGateNotFoundError, 404, "not_found"),
     (DatasetConflictError, 409, "conflict"),
     (DatasetIntegrityError, 409, "integrity_error"),
+    (HumanApprovalConflictError, 409, "conflict"),
     (PipelineRunConflictError, 409, "conflict"),
     (QualityGateConflictError, 409, "conflict"),
+    (HumanApprovalNotEligibleError, 409, "not_eligible"),
     (DatasetValidationError, 422, "validation_error"),
     (TrackingValidationError, 422, "validation_error"),
     (ModelArtifactValidationError, 422, "validation_error"),
+    (HumanApprovalValidationError, 422, "validation_error"),
     (PipelineRunValidationError, 422, "validation_error"),
     (OrchestrationValidationError, 422, "validation_error"),
     (QualityGateValidationError, 422, "validation_error"),
@@ -84,6 +96,7 @@ _DOMAIN_MAP: tuple[tuple[type[BaseException], int, str], ...] = (
     (DatabaseConnectionError, 503, "dependency_unavailable"),
     (StorageError, 503, "dependency_unavailable"),
     (TrackingUnavailableError, 503, "dependency_unavailable"),
+    (HumanApprovalPersistenceError, 503, "dependency_unavailable"),
     (DatasetRepositoryError, 500, "internal_error"),
     (DatasetServiceError, 500, "internal_error"),
     (TrackingError, 500, "internal_error"),

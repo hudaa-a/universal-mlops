@@ -1,5 +1,6 @@
 """Routeurs FastAPI."""
 
+from api.routers.approvals import router as approvals_router
 from api.routers.artifacts import router as artifacts_router
 from api.routers.datasets import router as datasets_router
 from api.routers.experiments import router as experiments_router
@@ -9,6 +10,7 @@ from api.routers.registry import router as registry_router
 from api.routers.runs import router as runs_router
 
 __all__ = [
+    "approvals_router",
     "artifacts_router",
     "datasets_router",
     "experiments_router",

@@ -14,6 +14,7 @@ from human_approval import (
     HumanApprovalNotEligibleError,
     HumanApprovalValidationError,
     create_approval_request,
+    list_approval_requests,
     submit_approval_decision,
 )
 from human_approval.service import is_release_ready
@@ -164,6 +165,40 @@ def test_is_release_ready_false_when_pending(
         updated_at=datetime.now(timezone.utc),
     )
     assert is_release_ready(PIPELINE) is False
+
+
+@patch("human_approval.service.connect")
+@patch("human_approval.service.list_requests_by_status")
+def test_list_approval_requests_defaults_pending(
+    mock_list, mock_connect
+):
+    conn = MagicMock()
+    mock_connect.return_value.__enter__.return_value = conn
+    mock_connect.return_value.__exit__.return_value = False
+    pending = ApprovalRequest(
+        id=uuid4(),
+        pipeline_run_id=PIPELINE,
+        quality_gate_decision_id=uuid4(),
+        status="PENDING",
+        run_id=RUN_ID,
+        model_uri=f"runs:/{RUN_ID}/model",
+        processed_dataset_id=DATASET_ID,
+        created_at=datetime.now(timezone.utc),
+        updated_at=datetime.now(timezone.utc),
+    )
+    mock_list.return_value = [pending]
+
+    result = list_approval_requests()
+
+    assert result == [pending]
+    mock_list.assert_called_once_with(
+        conn, status="PENDING", limit=50, offset=0
+    )
+
+
+def test_list_approval_requests_rejects_bad_status():
+    with pytest.raises(HumanApprovalValidationError, match="status"):
+        list_approval_requests(status="WAITING")  # type: ignore[arg-type]
 
 
 @patch("human_approval.service.connect")
