@@ -22,8 +22,8 @@ def render() -> None:
         ),
     )
     st.caption(
-        "Contract with Houda: GET /api/v1/pipelines/runs and "
-        "GET /api/v1/pipelines/runs/{pipeline_run_id}."
+        "GET /api/v1/pipelines/runs (summary) · "
+        "GET /api/v1/pipelines/runs/{pipeline_run_id} (full detail)."
     )
 
     if settings.preview_mode:

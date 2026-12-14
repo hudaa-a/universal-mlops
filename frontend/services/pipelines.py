@@ -1,13 +1,14 @@
 """Pipeline monitoring via Houda's Pipeline API (FastAPI only).
 
-Provisional contract (confirm with Houda before production UI freeze)::
+Confirmed contract (``api/schemas/pipelines.py``)::
 
-    GET /api/v1/pipelines/runs/{pipeline_run_id}
-    GET /api/v1/pipelines/runs?limit=&offset=
+    GET  /api/v1/pipelines/runs?limit=&offset=
+         → ``PipelineRunListResponse`` (summary rows: id, status, times)
+    GET  /api/v1/pipelines/runs/{pipeline_run_id}
+         → ``PipelineRunResponse`` (full ``PipelineResult`` + created/updated)
 
-Response mirrors ``orchestration.state.PipelineResult`` fields used by the UI:
-``pipeline_run_id``, ``status``, ``stopped_at``, ``node_meta``,
-``qa_report``, ``quality_gate``, ``started_at``, ``finished_at``.
+Detail payloads include ``qa_report``, ``quality_gate``, ``node_meta``.
+List payloads are summaries without nested QA/gate.
 """
 
 from __future__ import annotations
