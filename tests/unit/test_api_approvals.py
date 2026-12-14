@@ -1,8 +1,4 @@
-"""Unit tests for Human Approval HTTP router (mocked domain services).
-
-The approvals router is mounted on a dedicated test app because Houda owns
-``api/main.py`` and include_router may land separately.
-"""
+"""Unit tests for Human Approval HTTP router (mocked domain services)."""
 
 from __future__ import annotations
 
@@ -19,7 +15,7 @@ from api.dependencies import (
     provide_postgres_settings,
 )
 from api.errors import map_domain_exception, register_exception_handlers
-from api.main import API_V1_PREFIX
+from api.main import API_V1_PREFIX, create_app
 from api.routers.approvals import router as approvals_router
 from api.schemas.common import ErrorBody
 from contracts.gate import HumanApproval, QualityGateDecision
@@ -97,6 +93,32 @@ def app(postgres_settings: PostgresSettings) -> FastAPI:
 @pytest.fixture
 def client(app: FastAPI) -> TestClient:
     return TestClient(app)
+
+
+def test_create_app_exposes_approvals_and_pipelines():
+    """Approvals router is registered on the real app factory (with pipelines)."""
+    application = create_app()
+    client = TestClient(application)
+    spec = client.get("/openapi.json").json()
+    paths = spec["paths"]
+    tags = {tag["name"] for tag in spec["tags"]}
+
+    assert "approvals" in tags
+    assert "pipelines" in tags
+    assert f"{API_V1_PREFIX}/approvals" in paths
+    assert f"{API_V1_PREFIX}/approvals/{{pipeline_run_id}}" in paths
+    assert f"{API_V1_PREFIX}/approvals/{{pipeline_run_id}}/decide" in paths
+    assert f"{API_V1_PREFIX}/pipelines/runs" in paths
+    assert f"{API_V1_PREFIX}/pipelines/runs/{{pipeline_run_id}}" in paths
+
+    decide = paths[f"{API_V1_PREFIX}/approvals/{{pipeline_run_id}}/decide"]["post"]
+    # Authorization remains on decide (API key header dependency).
+    param_names = {
+        param.get("name")
+        for param in decide.get("parameters", [])
+        if isinstance(param, dict)
+    }
+    assert APPROVAL_API_KEY_HEADER in param_names
 
 
 def test_list_approvals_default_pending(client: TestClient, monkeypatch):

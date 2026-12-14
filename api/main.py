@@ -5,7 +5,8 @@ Usage local ::
     uvicorn api.main:app --host 127.0.0.1 --port 8000
 
 Aucune authentification en v1. Les routeurs métier (datasets, experiments,
-runs, artifacts, registry) sont enregistrés via ``create_app()``.
+runs, artifacts, registry, pipelines, approvals) sont enregistrés via
+``create_app()``.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI
 
 from api.errors import register_exception_handlers
+from api.routers.approvals import router as approvals_router
 from api.routers.artifacts import router as artifacts_router
 from api.routers.datasets import router as datasets_router
 from api.routers.experiments import router as experiments_router
@@ -45,9 +47,10 @@ def create_app() -> FastAPI:
         title="Universal MLOps API",
         description=(
             "API HTTP générique pour datasets, tracking MLflow, "
-            "model registry et exécution de pipelines. Couche "
-            "d'adaptation : la logique métier reste dans datasets/, "
-            "tracking/, model_artifacts/ et orchestration/."
+            "model registry, exécution de pipelines et human approval. "
+            "Couche d'adaptation : la logique métier reste dans "
+            "datasets/, tracking/, model_artifacts/, orchestration/ "
+            "et human_approval/."
         ),
         version="0.1.0",
         lifespan=lifespan,
@@ -83,6 +86,13 @@ def create_app() -> FastAPI:
                     "Data → Training → QA → Quality Gate."
                 ),
             },
+            {
+                "name": "approvals",
+                "description": (
+                    "Demandes d'approbation humaine après Quality Gate "
+                    "(éligibilité release)."
+                ),
+            },
         ],
     )
     register_exception_handlers(app)
@@ -93,6 +103,7 @@ def create_app() -> FastAPI:
     app.include_router(artifacts_router, prefix=API_V1_PREFIX)
     app.include_router(registry_router, prefix=API_V1_PREFIX)
     app.include_router(pipelines_router, prefix=API_V1_PREFIX)
+    app.include_router(approvals_router, prefix=API_V1_PREFIX)
     return app
 
 
