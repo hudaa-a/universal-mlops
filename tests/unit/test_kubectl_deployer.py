@@ -114,6 +114,39 @@ def test_manifests_inject_mlflow_tracking_uri():
     ] == 8080
     probe = docs[0]["spec"]["template"]["spec"]["containers"][0]["readinessProbe"]
     assert probe["httpGet"]["path"] == "/ready"
+    # Default: no hostAliases (CoreDNS / other envs unchanged).
+    assert "hostAliases" not in docs[0]["spec"]["template"]["spec"]
+
+
+def test_manifests_omit_host_aliases_when_ip_none_or_blank():
+    for ip in (None, "", "   "):
+        docs = render_deployment_documents(
+            _request(),
+            namespace="mlops-release",
+            container_image="mlops-model-server:local",
+            mlflow_tracking_uri=TRACKING,
+            host_alias_ip=ip,
+        )
+        assert "hostAliases" not in docs[0]["spec"]["template"]["spec"]
+
+
+def test_manifests_host_aliases_when_ip_configured():
+    docs = render_deployment_documents(
+        _request(),
+        namespace="mlops-release",
+        container_image="mlops-model-server:local",
+        mlflow_tracking_uri=TRACKING,
+        host_alias_ip="192.0.2.10",
+    )
+    aliases = docs[0]["spec"]["template"]["spec"]["hostAliases"]
+    assert aliases == [
+        {"ip": "192.0.2.10", "hostnames": ["host.minikube.internal"]}
+    ]
+    # Unrelated contract unchanged.
+    assert docs[0]["spec"]["template"]["spec"]["containers"][0]["ports"][0][
+        "containerPort"
+    ] == 8080
+    assert docs[1]["kind"] == "Service"
 
 
 def test_kubectl_apply_uses_stdin_and_kubeconfig():

@@ -25,8 +25,14 @@ def render_deployment_documents(
     namespace: str,
     container_image: str,
     mlflow_tracking_uri: str,
+    host_alias_ip: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Return Deployment + Service documents for ``kubectl apply -f -``."""
+    """Return Deployment + Service documents for ``kubectl apply -f -``.
+
+    When ``host_alias_ip`` is set, pods get a ``hostAliases`` entry for
+    ``host.minikube.internal`` (optional local fallback). When ``None`` or
+    blank, no ``hostAliases`` are generated.
+    """
     tracking = (mlflow_tracking_uri or "").strip()
     if not tracking:
         raise ValueError("mlflow_tracking_uri is required for model pods.")
@@ -104,6 +110,14 @@ def render_deployment_documents(
             },
         },
     }
+    alias_ip = (host_alias_ip or "").strip() or None
+    if alias_ip is not None:
+        deployment["spec"]["template"]["spec"]["hostAliases"] = [
+            {
+                "ip": alias_ip,
+                "hostnames": ["host.minikube.internal"],
+            }
+        ]
     service = {
         "apiVersion": "v1",
         "kind": "Service",

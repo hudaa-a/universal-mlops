@@ -21,6 +21,7 @@ def prepare_deployment_artifact(
     container_image: str,
     mlflow_tracking_uri: str,
     output_dir: str | Path,
+    host_alias_ip: str | None = None,
 ) -> Path:
     """Write manifests + metadata JSON under ``output_dir``; return root path."""
     root = Path(output_dir)
@@ -30,6 +31,7 @@ def prepare_deployment_artifact(
         namespace=namespace,
         container_image=container_image,
         mlflow_tracking_uri=mlflow_tracking_uri,
+        host_alias_ip=host_alias_ip,
     )
     manifests_path = root / "manifests.json"
     manifests_path.write_text(documents_to_json(documents), encoding="utf-8")
@@ -44,6 +46,7 @@ def prepare_deployment_artifact(
         "namespace": namespace,
         "container_image": container_image,
         "mlflow_tracking_uri": mlflow_tracking_uri,
+        "host_alias_ip": host_alias_ip,
         "deployment_target": request.deployment_target,
         "approver": request.human_approval.approver,
         "approved_at": (
