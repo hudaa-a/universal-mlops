@@ -2,12 +2,27 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from contracts.data import CleaningConfig
 from data_agent.errors import InvalidCleaningConfigError, InvalidValueError
+from data_agent.profiling import is_continuous_numeric
+
+
+@dataclass(frozen=True)
+class CleaningOperation:
+    """One cleaning step that changed the data (for traceability/logging)."""
+
+    name: str
+    detail: str
+
+    def __str__(self) -> str:
+        return f"{self.name}: {self.detail}"
 
 _DTYPE_ALIASES: dict[str, Any] = {
     "int": "Int64",
@@ -216,14 +231,115 @@ def _apply_null_strategy(frame: pd.DataFrame, strategy: str) -> pd.DataFrame:
             result[column] = series.fillna(modes.iloc[0])
         return result
 
+    if strategy == "impute_median":
+        # Numeric columns: median. Other columns: mode, or an explicit
+        # missing token when the column has no observed value.
+        for column in result.columns:
+            series = result[column]
+            if not bool(series.isna().any()):
+                continue
+            if is_continuous_numeric(series):
+                median_value = series.median(skipna=True)
+                if pd.isna(median_value):
+                    raise InvalidCleaningConfigError(
+                        f"impute_median: column {column!r} has no valid median."
+                    )
+                result[column] = series.fillna(median_value)
+                continue
+            modes = series.mode(dropna=True)
+            fill = modes.iloc[0] if not modes.empty else "missing"
+            result[column] = series.fillna(fill)
+        return result
+
     raise InvalidCleaningConfigError(
         f"Unsupported null_strategy: {strategy!r}."
     )
 
 
+def _non_finite_mask(series: pd.Series) -> np.ndarray:
+    numeric = pd.to_numeric(series, errors="coerce")
+    values = numeric.to_numpy(dtype=float, na_value=np.nan)
+    return np.isinf(values)
+
+
+def _replace_non_finite(
+    frame: pd.DataFrame,
+    *,
+    strategy: str,
+    operations: list[CleaningOperation],
+) -> pd.DataFrame:
+    """Turn ±inf into missing, or reject them, before the null strategy.
+
+    ``coerce`` and ``null`` both replace non-finite numbers with missing
+    values so later imputation or row-dropping can handle them. ``reject``
+    raises. Finite extreme values are left untouched.
+    """
+    offenders: list[tuple[Any, int, np.ndarray]] = []
+    for column in frame.columns:
+        series = frame[column]
+        if not is_continuous_numeric(series):
+            continue
+        mask = _non_finite_mask(series)
+        count = int(mask.sum())
+        if count:
+            offenders.append((column, count, mask))
+    if not offenders:
+        return frame
+    if strategy == "reject":
+        detail = ", ".join(f"{column}={count}" for column, count, _ in offenders)
+        raise InvalidValueError(
+            f"Non-finite numeric values are not allowed ({detail})."
+        )
+    result = frame.copy()
+    for column, _count, mask in offenders:
+        numeric = pd.to_numeric(result[column], errors="coerce")
+        result[column] = numeric.mask(mask, np.nan)
+    operations.append(
+        CleaningOperation(
+            "replace_non_finite",
+            ", ".join(f"{column}={count}" for column, count, _ in offenders),
+        )
+    )
+    return result
+
+
+def _drop_empty_columns(
+    frame: pd.DataFrame,
+    *,
+    protected: set[str],
+    operations: list[CleaningOperation],
+) -> pd.DataFrame:
+    """Drop columns whose every value is missing (e.g. a trailing CSV comma).
+
+    Such a column carries no information, and under ``drop_rows`` it would
+    delete every row. Columns in ``protected`` (required by quality gates or
+    explicitly targeted by ``dtype_overrides``) are kept. Nothing is dropped
+    when the frame has no rows or when every column is empty, so the caller's
+    post-cleaning validation reports the problem instead.
+    """
+    if len(frame) == 0:
+        return frame
+    empty = [
+        column
+        for column in frame.columns
+        if str(column) not in protected and bool(frame[column].isna().all())
+    ]
+    if not empty or len(empty) == frame.shape[1]:
+        return frame
+    operations.append(
+        CleaningOperation(
+            "drop_empty_columns", ", ".join(str(column) for column in empty)
+        )
+    )
+    return frame.drop(columns=empty)
+
+
 def apply_cleaning(
     frame: pd.DataFrame,
     config: CleaningConfig | None = None,
+    *,
+    protected_columns: Iterable[str] = (),
+    operations: list[CleaningOperation] | None = None,
 ) -> pd.DataFrame:
     """Return a cleaned copy of ``frame`` according to ``CleaningConfig``.
 
@@ -233,14 +349,22 @@ def apply_cleaning(
     ----------------
     1. Validate ``drop_columns`` / ``dtype_overrides`` column names.
     2. Drop requested columns.
-    3. Apply dtype overrides (honouring ``invalid_value_strategy``).
-    4. Apply ``null_strategy``.
-    5. Drop duplicate rows when configured.
+    3. Drop entirely empty columns (except ``protected_columns`` and columns
+       named in ``dtype_overrides``).
+    4. Apply dtype overrides (honouring ``invalid_value_strategy``).
+    5. Replace ±inf according to ``invalid_value_strategy`` (constant columns
+       and statistical outliers are kept).
+    6. Apply ``null_strategy``.
+    7. Drop duplicate rows when configured.
+
+    ``operations`` is an optional list that receives one
+    ``CleaningOperation`` per step that changed the data.
     """
     if not isinstance(frame, pd.DataFrame):
         raise InvalidCleaningConfigError("cleaning expects a pandas DataFrame.")
 
     cfg = config if config is not None else CleaningConfig()
+    ops: list[CleaningOperation] = operations if operations is not None else []
     working = frame.copy()
 
     if cfg.drop_columns:
@@ -250,20 +374,65 @@ def apply_cleaning(
             context="drop_columns",
         )
         working = working.drop(columns=list(cfg.drop_columns))
+        ops.append(CleaningOperation("drop_columns", ", ".join(cfg.drop_columns)))
 
     if working.shape[1] == 0:
         raise InvalidCleaningConfigError(
             "Cleaning removed all columns; at least one column must remain."
         )
 
+    working = _drop_empty_columns(
+        working,
+        protected={str(name) for name in protected_columns}
+        | set(cfg.dtype_overrides),
+        operations=ops,
+    )
+
     working = _apply_dtype_overrides(
         working,
         cfg.dtype_overrides,
         invalid_value_strategy=cfg.invalid_value_strategy,
     )
+    working = _replace_non_finite(
+        working,
+        strategy=cfg.invalid_value_strategy,
+        operations=ops,
+    )
+    if cfg.dtype_overrides:
+        ops.append(
+            CleaningOperation(
+                "dtype_overrides",
+                ", ".join(f"{k}->{v}" for k, v in cfg.dtype_overrides.items()),
+            )
+        )
+
+    rows_before = len(working)
+    nulls_before = int(working.isna().sum().sum())
     working = _apply_null_strategy(working, cfg.null_strategy)
+    if cfg.null_strategy == "drop_rows":
+        if len(working) < rows_before:
+            ops.append(
+                CleaningOperation(
+                    "drop_rows_with_nulls",
+                    f"{rows_before - len(working)} row(s) removed",
+                )
+            )
+    elif cfg.null_strategy != "keep":
+        filled = nulls_before - int(working.isna().sum().sum())
+        if filled > 0:
+            ops.append(
+                CleaningOperation(cfg.null_strategy, f"{filled} cell(s) filled")
+            )
 
     if cfg.drop_duplicates:
+        rows_before = len(working)
         working = working.drop_duplicates(keep="first").reset_index(drop=True)
+        if len(working) < rows_before:
+            ops.append(
+                CleaningOperation(
+                    "drop_duplicates",
+                    f"{rows_before - len(working)} row(s) removed",
+                )
+            )
 
     return working

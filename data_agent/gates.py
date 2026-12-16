@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
+import pandas as pd
+
 from contracts.common import DatasetSchema
 from contracts.data import (
     QualityGates,
@@ -118,6 +122,57 @@ def evaluate_quality_gates(
             + "; ".join(issue.message for issue in issues)
         )
     return report
+
+
+def validate_cleaned_output(
+    cleaned: pd.DataFrame,
+    *,
+    source_rows: int,
+    required_columns: Iterable[str] = (),
+) -> list[SchemaIssue]:
+    """Check that cleaning left a usable dataset (no minimum size imposed).
+
+    Returns an empty list when required columns are still present, the output
+    has at least one row, and at least one column holds a value. Otherwise
+    one ``SchemaIssue`` explains why the result must not be reported as a
+    success.
+    """
+    present = {str(name) for name in cleaned.columns}
+    missing_required = [
+        str(name) for name in required_columns if str(name) not in present
+    ]
+    if missing_required:
+        return [
+            SchemaIssue(
+                code="MISSING_REQUIRED_COLUMN",
+                message=(
+                    "Required columns missing after cleaning: "
+                    + ", ".join(missing_required)
+                ),
+            )
+        ]
+    if len(cleaned) == 0:
+        reason = (
+            f"Cleaning removed all {source_rows} source row(s)."
+            if source_rows > 0
+            else "The source dataset contains no data rows."
+        )
+        return [
+            SchemaIssue(
+                code="EMPTY_PROCESSED_DATASET",
+                message=f"{reason} The processed dataset would be empty.",
+            )
+        ]
+    if cleaned.shape[1] == 0 or not bool(cleaned.notna().any().any()):
+        return [
+            SchemaIssue(
+                code="NO_USABLE_COLUMNS",
+                message=(
+                    "The processed dataset has no column containing any value."
+                ),
+            )
+        ]
+    return []
 
 
 def profile_and_evaluate(

@@ -27,10 +27,10 @@ def render() -> None:
         ),
     )
     st.caption(
-        "Create PENDING only after a persisted eligible Quality Gate "
-        "(pipeline POST must set ``quality_gate.release_eligible: true`` when "
-        "QA PASS). Decide uses FRONTEND_APPROVAL_API_KEY → X-Approval-Api-Key; "
-        "approver is audit-only."
+        "An eligible pipeline (QA PASS and release_eligible) creates a PENDING "
+        "request automatically. Create PENDING from pipeline_run_id remains "
+        "available if that step did not persist. Decide uses "
+        "FRONTEND_APPROVAL_API_KEY → X-Approval-Api-Key; approver is audit-only."
     )
 
     if settings.preview_mode:

@@ -1,0 +1,306 @@
+name: ML pipeline
+
+# Manual trigger for the existing LangGraph pipeline.
+# The API process listens on 127.0.0.1:8000 on the Windows host, so this job
+# must run on a self-hosted runner on that same machine. It does not approve
+# a model and it does not deploy.
+on:
+  workflow_dispatch:
+    inputs:
+      source_dataset_id:
+        description: UUID of a ready source dataset
+        required: true
+        type: string
+      task_type:
+        description: Training task
+        required: true
+        type: choice
+        options:
+          - classification
+          - regression
+      target_column:
+        description: Target column name, matched exactly (for example Survived)
+        required: true
+        type: string
+      release_eligible:
+        description: Request release eligibility, applied only if QA passes
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: ml-pipeline
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  reject-untrusted-ref:
+    name: Refuse untrusted dispatch
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      github.repository != 'hudaa-a/universal-mlops' ||
+      github.ref != 'refs/heads/main'
+    steps:
+      - name: Refuse
+        run: |
+          echo "This workflow runs only from workflow_dispatch on hudaa-a/universal-mlops, branch main."
+          exit 1
+
+  run-pipeline:
+    name: Run ML pipeline
+    runs-on: [self-hosted, Windows, universal-mlops]
+    timeout-minutes: 40
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'hudaa-a/universal-mlops' &&
+      github.ref == 'refs/heads/main'
+    outputs:
+      pipeline_run_id: ${{ steps.run.outputs.pipeline_run_id }}
+      status: ${{ steps.run.outputs.status }}
+      qa_decision: ${{ steps.run.outputs.qa_decision }}
+      release_eligible: ${{ steps.run.outputs.release_eligible }}
+      approval_status: ${{ steps.run.outputs.approval_status }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Call POST /api/v1/pipelines/runs
+        id: run
+        shell: powershell
+        env:
+          SOURCE_DATASET_ID: ${{ inputs.source_dataset_id }}
+          TASK_TYPE: ${{ inputs.task_type }}
+          TARGET_COLUMN: ${{ inputs.target_column }}
+          RELEASE_ELIGIBLE: ${{ inputs.release_eligible }}
+          PIPELINE_API_BASE_URL: ${{ vars.PIPELINE_API_BASE_URL }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          # One POST per dispatch. This step has no retry, so a failure cannot
+          # start a second pipeline run.
+
+          function Add-FileLine([string]$Path, [string]$Line) {
+            if (-not $Path) { return }
+            $utf8 = New-Object System.Text.UTF8Encoding $false
+            [System.IO.File]::AppendAllText($Path, ($Line + "`n"), $utf8)
+          }
+
+          function Add-Summary([string]$Line) {
+            Add-FileLine $env:GITHUB_STEP_SUMMARY $Line
+          }
+
+          function Set-OutputValue([string]$Name, [string]$Value) {
+            if ($null -eq $Value) { $Value = "" }
+            $clean = ($Value -replace "`r|`n", " ").Trim()
+            if ($clean.Length -gt 300) { $clean = $clean.Substring(0, 300) }
+            Add-FileLine $env:GITHUB_OUTPUT "$Name=$clean"
+          }
+
+          function Get-ErrorText($err) {
+            $text = ""
+            if ($err.ErrorDetails -and $err.ErrorDetails.Message) {
+              $text = [string]$err.ErrorDetails.Message
+            }
+            if (-not $text -and $err.Exception.Response) {
+              try {
+                $stream = $err.Exception.Response.GetResponseStream()
+                $reader = New-Object System.IO.StreamReader($stream)
+                $text = $reader.ReadToEnd()
+                $reader.Dispose()
+              } catch {
+                $text = ""
+              }
+            }
+            if (-not $text) { $text = [string]$err.Exception.Message }
+            try {
+              $parsed = $text | ConvertFrom-Json
+              if ($parsed.message) { $text = [string]$parsed.message }
+              elseif ($parsed.detail) {
+                if ($parsed.detail.message) { $text = [string]$parsed.detail.message }
+                elseif ($parsed.detail -is [string]) { $text = [string]$parsed.detail }
+              }
+            } catch {
+              # Body was not JSON. Keep the short transport message.
+            }
+            $text = ($text -replace "`r|`n", " ").Trim()
+            if ($text.Length -gt 500) { $text = $text.Substring(0, 500) }
+            return $text
+          }
+
+          function Get-StatusCode($err) {
+            $response = $err.Exception.Response
+            if (-not $response) { return 0 }
+            try { return [int]$response.StatusCode } catch { return 0 }
+          }
+
+          function Resolve-ApiBase([string]$Raw) {
+            if ([string]::IsNullOrWhiteSpace($Raw)) {
+              $Raw = "http://127.0.0.1:8000"
+            }
+            $candidate = $Raw.Trim().TrimEnd("/")
+            try { $uri = [Uri]$candidate } catch {
+              throw "PIPELINE_API_BASE_URL is not a valid loopback URL."
+            }
+            $allowed = @("127.0.0.1", "localhost", "::1")
+            if ($uri.Scheme -ne "http" -or $uri.UserInfo -or ($allowed -notcontains $uri.Host)) {
+              throw "PIPELINE_API_BASE_URL must stay on loopback. The API listens on 127.0.0.1:8000 and is not published."
+            }
+            return $uri.GetLeftPart([System.UriPartial]::Authority)
+          }
+
+          $failed = $false
+          $runId = ""
+          $requestId = ""
+          $status = ""
+          $qa = ""
+          $eligibleText = "false"
+          $approvalStatus = "not-requested"
+          $note = ""
+
+          try {
+            $datasetRaw = ([string]$env:SOURCE_DATASET_ID).Trim()
+            try {
+              $datasetId = [guid]::Parse($datasetRaw).ToString()
+            } catch {
+              throw "source_dataset_id is not a valid UUID."
+            }
+
+            $taskType = ([string]$env:TASK_TYPE).Trim()
+            if ($taskType -notin @("classification", "regression")) {
+              throw "task_type must be classification or regression."
+            }
+
+            $target = ([string]$env:TARGET_COLUMN).Trim()
+            if (-not $target -or $target.Length -gt 512 -or $target -match "[\u0000-\u001F]") {
+              throw "target_column is empty, too long, or contains a control character."
+            }
+
+            $release = ([string]$env:RELEASE_ELIGIBLE).Trim().ToLower() -eq "true"
+            $base = Resolve-ApiBase $env:PIPELINE_API_BASE_URL
+            $runId = [guid]::NewGuid().ToString()
+            $requestId = [guid]::NewGuid().ToString()
+
+            $payload = [ordered]@{
+              pipeline_run_id = $runId
+              data = [ordered]@{
+                pipeline_run_id = $runId
+                request_id = $requestId
+                source_dataset_id = $datasetId
+              }
+              training = [ordered]@{
+                task_type = $taskType
+                target_column = $target
+              }
+            }
+            if ($release) {
+              $payload.quality_gate = [ordered]@{ release_eligible = $true }
+            }
+            $json = $payload | ConvertTo-Json -Depth 5 -Compress
+            $body = [System.Text.Encoding]::UTF8.GetBytes($json)
+
+            try {
+              Invoke-RestMethod -Method Get -Uri "$base/api/v1/health" -TimeoutSec 15 | Out-Null
+            } catch {
+              $code = Get-StatusCode $_
+              $detail = Get-ErrorText $_
+              if ($code -eq 0) {
+                throw "API unavailable at the loopback pipeline endpoint. $detail"
+              }
+              throw "API health check failed with HTTP $code. $detail"
+            }
+
+            try {
+              $response = Invoke-RestMethod `
+                -Method Post `
+                -Uri "$base/api/v1/pipelines/runs" `
+                -Body $body `
+                -ContentType "application/json; charset=utf-8" `
+                -TimeoutSec 1800
+            } catch {
+              $code = Get-StatusCode $_
+              $detail = Get-ErrorText $_
+              if ($code -eq 0) {
+                throw "API unavailable or the synchronous training request timed out. pipeline_run_id=$runId. The POST was not retried. $detail"
+              }
+              throw "API returned HTTP $code. pipeline_run_id=$runId. The POST was not retried. $detail"
+            }
+
+            $status = [string]$response.status
+            if ($response.qa_report) { $qa = [string]$response.qa_report.decision }
+            $eligible = $false
+            if ($response.quality_gate -and $response.quality_gate.release_eligible -eq $true) {
+              $eligible = $true
+              $eligibleText = "true"
+            }
+            $returnedId = [string]$response.pipeline_run_id
+            if ($returnedId) { $runId = $returnedId }
+
+            if ($status -eq "SUCCEEDED" -and $eligible) {
+              try {
+                $approval = Invoke-RestMethod `
+                  -Method Get `
+                  -Uri "$base/api/v1/approvals/$runId" `
+                  -TimeoutSec 30
+                $approvalStatus = [string]$approval.status
+                if (-not $approvalStatus) { $approvalStatus = "unknown" }
+                $note = "Pipeline succeeded and the gate granted release eligibility. Approval status is $approvalStatus. This workflow does not approve or deploy."
+              } catch {
+                $code = Get-StatusCode $_
+                if ($code -eq 404) {
+                  $approvalStatus = "missing"
+                  $note = "Pipeline succeeded and the gate granted release eligibility, but no approval request is stored yet. This workflow does not create or approve one."
+                } else {
+                  $approvalStatus = "lookup-failed"
+                  $note = "Pipeline succeeded and is release eligible. The read-only approval lookup failed. This workflow does not approve or deploy."
+                }
+              }
+            } elseif ($status -eq "SUCCEEDED") {
+              $note = "Pipeline succeeded. Release eligibility was not granted, so this is not an execution failure and no approval was requested."
+            } elseif ($status -eq "FAILED" -or $status -eq "ERROR") {
+              $stopped = [string]$response.stopped_at
+              $nested = ""
+              foreach ($node in @($response.data_result, $response.training_result, $response.qa_report)) {
+                if ($node -and $node.error -and $node.error.message) {
+                  $nested = [string]$node.error.message
+                  break
+                }
+              }
+              $nested = ($nested -replace "`r|`n", " ").Trim()
+              if ($nested.Length -gt 500) { $nested = $nested.Substring(0, 500) }
+              $note = "Pipeline status is $status."
+              if ($stopped) { $note = "$note stopped_at=$stopped." }
+              if ($nested) { $note = "$note $nested" }
+              $failed = $true
+            } else {
+              $note = "Pipeline returned unexpected status '$status'."
+              $failed = $true
+            }
+          } catch {
+            $note = Get-ErrorText $_
+            if (-not $note) { $note = [string]$_.Exception.Message }
+            $failed = $true
+          }
+
+          Add-Summary "### ML pipeline"
+          Add-Summary ""
+          Add-Summary "- pipeline_run_id: ``$runId``"
+          Add-Summary "- request_id: ``$requestId``"
+          Add-Summary "- status: ``$status``"
+          Add-Summary "- QA: ``$qa``"
+          Add-Summary "- release_eligible: ``$eligibleText``"
+          Add-Summary "- approval: ``$approvalStatus``"
+          Add-Summary "- note: $note"
+          Write-Host "pipeline_run_id=$runId status=$status qa=$qa release_eligible=$eligibleText approval=$approvalStatus"
+          Write-Host $note
+
+          Set-OutputValue "pipeline_run_id" $runId
+          Set-OutputValue "status" $status
+          Set-OutputValue "qa_decision" $qa
+          Set-OutputValue "release_eligible" $eligibleText
+          Set-OutputValue "approval_status" $approvalStatus
+
+          if ($failed) { exit 1 }

@@ -43,10 +43,14 @@ from training_agent.errors import (
     TrainingValidationError,
 )
 from training_agent.estimators import (
-    build_estimator,
     compute_metrics,
     resolve_model_type,
+    select_binary_pos_label,
     stringify_params,
+)
+from training_agent.preprocessing import (
+    build_training_pipeline,
+    prepare_feature_frame,
 )
 from training_agent.mlflow_logging import (
     create_training_run,
@@ -121,7 +125,9 @@ def train_model(
         )
         features, target = validate_frame_against_request(frame, request)
 
-        x = frame[features]
+        # Roles are fixed from the full feature frame. Transformers are fit
+        # on the training split only, inside ``pipeline.fit``.
+        x = prepare_feature_frame(frame[features])
         y = frame[target]
         stratify = y if request.task_type == "classification" else None
         try:
@@ -142,13 +148,20 @@ def train_model(
                 stratify=None,
             )
 
-        estimator = build_estimator(
+        prepared = build_training_pipeline(
             model_type,
             random_seed=request.random_seed,
             hyperparams=dict(request.hyperparams),
+            feature_frame=x,
         )
-        estimator.fit(x_train, y_train)
-        y_pred = estimator.predict(x_test)
+        pipeline = prepared.pipeline
+        try:
+            pipeline.fit(x_train, y_train)
+        except ValueError as exc:
+            raise TrainingValidationError(
+                f"Failed to fit the preprocessing pipeline: {exc}"
+            ) from exc
+        y_pred = pipeline.predict(x_test)
         metrics = compute_metrics(
             request.task_type,
             np.asarray(y_test),
@@ -165,8 +178,21 @@ def train_model(
             "dataset_checksum_sha256": request.dataset_checksum_sha256,
             "n_features": len(features),
             "n_rows": int(len(frame)),
+            "numeric_feature_count": len(prepared.numeric_columns),
+            "categorical_feature_count": len(prepared.categorical_columns),
+            "scale_numeric_features": prepared.scale_numeric,
+            "preprocessing": "column_transformer",
             **dict(request.hyperparams),
         }
+        if request.task_type == "classification":
+            train_classes = []
+            for label in np.asarray(y_train).reshape(-1).tolist():
+                if label not in train_classes:
+                    train_classes.append(label)
+            if len(train_classes) == 2:
+                train_params["positive_label"] = select_binary_pos_label(
+                    np.asarray(y_train)
+                )
         if request.source_dataset_id:
             train_params["source_dataset_id"] = request.source_dataset_id
         if request.transform_hash:
@@ -204,10 +230,10 @@ def train_model(
         )
 
         x_sample = x_train.iloc[: min(5, len(x_train))]
-        y_train_pred = estimator.predict(x_sample)
+        y_train_pred = pipeline.predict(x_sample)
         model_uri = save_and_log_sklearn_model(
             run_id,
-            estimator,
+            pipeline,
             x_sample=x_sample,
             y_pred_sample=np.asarray(y_train_pred),
             artifact_path=ARTIFACT_PATH,
@@ -215,7 +241,7 @@ def train_model(
         )
         reload_and_check_predictions(
             model_uri,
-            estimator,
+            pipeline,
             x_test.iloc[: min(3, len(x_test))],
             settings=mlflow_settings,
         )

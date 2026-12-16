@@ -236,6 +236,86 @@ def test_train_regression_success():
     assert "r2" in result.metrics
 
 
+def _mixed_frame(n: int = 40) -> pd.DataFrame:
+    rng = np.random.default_rng(0)
+    age = rng.normal(40, 10, size=n)
+    age[0] = np.nan
+    city = rng.choice(["paris", "lyon", "nice"], size=n).astype(object)
+    city[1] = None
+    label = np.where(rng.normal(size=n) > 0, "yes", "no")
+    return pd.DataFrame({"age": age, "city": city, "label": label})
+
+
+def _mixed_request(**overrides) -> TrainingRequest:
+    schema = DatasetSchema(
+        columns=[
+            ColumnSchema(name="age", dtype="float", nullable=True),
+            ColumnSchema(name="city", dtype="string", nullable=True),
+            ColumnSchema(name="label", dtype="string", nullable=False),
+        ],
+        row_count=40,
+    )
+    return _clf_request(
+        dataset_schema=schema,
+        target_column="label",
+        model_type="LogisticRegression",
+        **overrides,
+    )
+
+
+def test_train_mixed_features_missing_values_and_string_labels():
+    frame = _mixed_frame()
+    request = _mixed_request()
+    captured: dict[str, object] = {}
+
+    def _capture(run_id, model, **kwargs):
+        captured["model"] = model
+        return f"runs:/{run_id}/model"
+
+    patches = _patch_success_stack(frame=frame)
+    patches[5] = patch(
+        "training_agent.service.save_and_log_sklearn_model",
+        side_effect=_capture,
+    )
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[
+        5
+    ], patches[6], patches[7]:
+        result = train_model(request)
+
+    assert result.status == "SUCCEEDED", result.error
+    assert result.params["preprocessing"] == "column_transformer"
+    assert result.params["numeric_feature_count"] == "1"
+    assert result.params["categorical_feature_count"] == "1"
+    assert result.params["scale_numeric_features"] == "True"
+    assert result.params["positive_label"] == "yes"
+    assert "label" not in result.feature_columns
+    model = captured["model"]
+    preprocess = model.named_steps["preprocess"]
+    numeric = preprocess.named_transformers_["num"]
+    categorical = preprocess.named_transformers_["cat"]
+    assert numeric.named_steps["imputer"].strategy == "median"
+    assert "scaler" in numeric.named_steps
+    encoder = categorical.named_steps["encoder"]
+    assert encoder.handle_unknown == "ignore"
+    assert set(encoder.categories_[0]) <= {"paris", "lyon", "nice"}
+
+
+def test_train_mixed_reproducible_with_fixed_seed():
+    frame = _mixed_frame()
+
+    def run_once(seed: int) -> dict[str, float]:
+        request = _mixed_request(request_id=str(uuid4()), random_seed=seed)
+        patches = _patch_success_stack(frame=frame.copy())
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[
+            5
+        ], patches[6], patches[7]:
+            result = train_model(request)
+        assert result.status == "SUCCEEDED", result.error
+        return result.metrics
+
+    assert run_once(11) == run_once(11)
+
+
 def test_train_reproducibility_same_seed_same_metrics():
     request_a = _clf_request(request_id=str(uuid4()), random_seed=42)
     request_b = _clf_request(request_id=str(uuid4()), random_seed=42)

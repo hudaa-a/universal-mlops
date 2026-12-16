@@ -56,6 +56,68 @@ def test_ready_503_when_model_missing(app_module, monkeypatch):
     assert response.status_code == 503
 
 
+def test_predict_pipeline_records_and_instances(app_module, monkeypatch, tmp_path):
+    """Serving accepts the fitted preprocess+model pipeline, including new categories."""
+    monkeypatch.setenv("MLFLOW_DISABLE_AGENT_HINT", "1")
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", str(tmp_path / "mlruns"))
+
+    import mlflow
+    import numpy as np
+    import pandas as pd
+    from mlflow.models import infer_signature
+
+    from training_agent.preprocessing import (
+        build_training_pipeline,
+        prepare_feature_frame,
+    )
+
+    frame = pd.DataFrame(
+        {
+            "n": [0.0, 1.0, 2.0, 3.0, 4.0, 5.0],
+            "c": ["a", "b", "a", "b", "a", "b"],
+        }
+    )
+    prepared = prepare_feature_frame(frame)
+    spec = build_training_pipeline(
+        "LogisticRegression",
+        random_seed=0,
+        hyperparams={"max_iter": 200},
+        feature_frame=prepared,
+    )
+    y = np.array(["no", "yes", "no", "yes", "no", "yes"])
+    spec.pipeline.fit(prepared, y)
+    sample = prepared.iloc[:4]
+    model_path = tmp_path / "served-model"
+    mlflow.sklearn.save_model(
+        sk_model=spec.pipeline,
+        path=str(model_path),
+        signature=infer_signature(sample, spec.pipeline.predict(sample)),
+        input_example=sample,
+        serialization_format="cloudpickle",
+    )
+    loaded = mlflow.pyfunc.load_model(str(model_path))
+
+    def _load() -> None:
+        app_module._model = loaded
+        app_module._model_uri = "runs:/dummy/model"
+        app_module._load_error = None
+
+    monkeypatch.setattr(app_module, "load_model", _load)
+    with TestClient(app_module.app) as client:
+        by_records = client.post(
+            "/predict",
+            json={"records": [{"n": 1.0, "c": "never-seen"}, {"n": None, "c": "a"}]},
+        )
+        by_instances = client.post(
+            "/predict",
+            json={"instances": [[1.0, "never-seen"], [None, "a"]]},
+        )
+    assert by_records.status_code == 200, by_records.text
+    assert by_instances.status_code == 200, by_instances.text
+    assert by_records.json()["predictions"] == by_instances.json()["predictions"]
+    assert by_records.json()["model_uri"] == "runs:/dummy/model"
+
+
 def test_predict_validation_requires_one_payload(app_module, monkeypatch):
     class _Model:
         def predict(self, data):

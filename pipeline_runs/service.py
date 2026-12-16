@@ -4,13 +4,15 @@ Public entry points::
 
     from pipeline_runs import execute_pipeline_run, get_pipeline_run, list_pipeline_runs
 
-Does not create Human Approval requests or duplicate Quality Gate writes.
 Quality Gate persistence remains inside ``run_pipeline``
-(``persist_quality_gate=True``).
+(``persist_quality_gate=True``). After that result is finalized, an eligible
+run asks ``human_approval.create_approval_request`` for a PENDING request.
+That call never approves or deploys.
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
@@ -18,6 +20,14 @@ from pydantic import ValidationError
 
 from db.config import PostgresSettings
 from db.connection import DatabaseConnectionError, connect
+from human_approval.errors import (
+    HumanApprovalConflictError,
+    HumanApprovalError,
+)
+from human_approval.service import (
+    create_approval_request,
+    get_approval_request,
+)
 from orchestration.graph import run_pipeline
 from orchestration.state import PipelineResult, PipelineRunConfig
 from storage.config import MinioSettings
@@ -35,6 +45,8 @@ from pipeline_runs.repository import (
     insert_running,
     list_recent,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def execute_pipeline_run(
@@ -91,6 +103,10 @@ def execute_pipeline_run(
     except DatabaseConnectionError as exc:
         raise PipelineRunPersistenceError(str(exc)) from exc
 
+    # The pipeline row is already final. Approval failure must not rewrite it.
+    _maybe_create_pending_approval(
+        result, postgres_settings=postgres_settings
+    )
     return result
 
 
@@ -129,6 +145,94 @@ def list_pipeline_runs(
             return list_recent(conn, limit=limit, offset=offset)
     except DatabaseConnectionError as exc:
         raise PipelineRunPersistenceError(str(exc)) from exc
+
+
+def _maybe_create_pending_approval(
+    result: PipelineResult,
+    *,
+    postgres_settings: PostgresSettings | None,
+) -> None:
+    """Create a PENDING approval when the finalized run is release-eligible.
+
+    Calls ``human_approval.create_approval_request`` — the same function as
+    ``POST /api/v1/approvals``. Skips the call unless the pipeline succeeded,
+    QA passed, and the persisted gate grants ``release_eligible``. An existing
+    request is reused by that function (and by the unique constraint on
+    ``pipeline_run_id``). Persistence errors are logged and do not change
+    ``result``.
+    """
+    if result.status != "SUCCEEDED":
+        return
+    qa = result.qa_report
+    gate = result.quality_gate
+    if qa is None or qa.decision != "PASS":
+        return
+    if gate is None or not gate.release_eligible or gate.qa_decision != "PASS":
+        return
+    if gate.pipeline_run_id != result.pipeline_run_id:
+        return
+
+    try:
+        created = create_approval_request(
+            gate, postgres_settings=postgres_settings
+        )
+    except HumanApprovalConflictError:
+        _log_existing_approval(result.pipeline_run_id, postgres_settings)
+        return
+    except HumanApprovalError:
+        logger.exception(
+            "PENDING approval was not created for pipeline_run_id=%s; "
+            "pipeline status remains %s.",
+            result.pipeline_run_id,
+            result.status,
+        )
+        return
+    except Exception:
+        logger.exception(
+            "PENDING approval was not created for pipeline_run_id=%s; "
+            "pipeline status remains %s.",
+            result.pipeline_run_id,
+            result.status,
+        )
+        return
+
+    if created.status != "PENDING":
+        logger.error(
+            "Approval request for pipeline_run_id=%s has status=%s; "
+            "automatic creation does not approve.",
+            result.pipeline_run_id,
+            created.status,
+        )
+        return
+    logger.info(
+        "PENDING approval request id=%s for pipeline_run_id=%s.",
+        created.id,
+        result.pipeline_run_id,
+    )
+
+
+def _log_existing_approval(
+    pipeline_run_id: str,
+    postgres_settings: PostgresSettings | None,
+) -> None:
+    """A concurrent or previous request already occupies this pipeline run."""
+    try:
+        existing = get_approval_request(
+            pipeline_run_id, postgres_settings=postgres_settings
+        )
+    except HumanApprovalError:
+        logger.exception(
+            "Approval conflict for pipeline_run_id=%s and the existing "
+            "request could not be loaded. No new request was created.",
+            pipeline_run_id,
+        )
+        return
+    logger.info(
+        "Reused approval request id=%s status=%s for pipeline_run_id=%s.",
+        existing.id,
+        existing.status,
+        pipeline_run_id,
+    )
 
 
 def _persist_unexpected_error(

@@ -7,6 +7,9 @@ Confirmed contract (``api/schemas/pipelines.py``)::
     GET  /api/v1/pipelines/runs/{pipeline_run_id}
          → ``PipelineRunResponse`` (full ``PipelineResult`` + created/updated)
 
+    POST /api/v1/pipelines/runs
+         → ``PipelineRunConfig`` body, returns ``PipelineRunResponse`` (201)
+
 Detail payloads include ``qa_report``, ``quality_gate``, ``node_meta``.
 List payloads are summaries without nested QA/gate.
 """
@@ -15,6 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import uuid4
 
 from services.api_client import ApiClient, ApiError
 
@@ -108,6 +112,68 @@ def pipeline_from_payload(payload: Any) -> PipelineRunView:
         finished_at=payload.get("finished_at"),
         raw=payload,
     )
+
+
+# Mirrors ``contracts.enums.TaskType`` (the frontend must not import backend
+# packages). A unit test checks this tuple against the backend Literal.
+TASK_TYPES: tuple[str, ...] = ("classification", "regression")
+
+
+def build_pipeline_run_payload(
+    *,
+    source_dataset_id: str,
+    task_type: str,
+    target_column: str,
+    release_eligible: bool = False,
+    pipeline_run_id: str | None = None,
+    request_id: str | None = None,
+) -> dict[str, Any]:
+    """Build the JSON body of ``POST /api/v1/pipelines/runs``.
+
+    Shape follows ``orchestration.state.PipelineRunConfig``. Only the required
+    fields are sent, plus ``quality_gate`` when eligibility is requested; every
+    other option (cleaning, hyperparams, qa_policy, ...) keeps the backend
+    default. ``pipeline_run_id`` and ``request_id`` use ``str(uuid4())`` like
+    the rest of the project.
+    """
+    dataset_id = (source_dataset_id or "").strip()
+    if not dataset_id:
+        raise ApiError("Select a dataset first.")
+    if task_type not in TASK_TYPES:
+        raise ApiError(f"task_type must be one of: {', '.join(TASK_TYPES)}.")
+    target = (target_column or "").strip()
+    if not target:
+        raise ApiError("Target column is required.")
+
+    run_id = pipeline_run_id or str(uuid4())
+    payload: dict[str, Any] = {
+        "pipeline_run_id": run_id,
+        "data": {
+            "pipeline_run_id": run_id,
+            "request_id": request_id or str(uuid4()),
+            "source_dataset_id": dataset_id,
+        },
+        "training": {
+            "task_type": task_type,
+            "target_column": target,
+        },
+    }
+    if release_eligible:
+        payload["quality_gate"] = {"release_eligible": True}
+    return payload
+
+
+def start_pipeline_run(
+    client: ApiClient, payload: dict[str, Any]
+) -> PipelineRunView:
+    """POST /api/v1/pipelines/runs (synchronous on the backend).
+
+    The endpoint runs the whole pipeline before answering, so the long
+    client timeout (``FRONTEND_API_UPLOAD_TIMEOUT_SECONDS``) is used instead
+    of the short default read timeout.
+    """
+    response = client.request("POST", _PIPELINES_PATH, json=payload, upload=True)
+    return pipeline_from_payload(response)
 
 
 def get_pipeline_run(

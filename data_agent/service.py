@@ -6,9 +6,12 @@ Phase 1 modules handle tabular IO, profiling, cleaning and gates.
 
 from __future__ import annotations
 
+import logging
 import tempfile
 from pathlib import Path
 from uuid import UUID
+
+import pandas as pd
 
 from contracts.common import AgentError
 from contracts.data import (
@@ -17,7 +20,7 @@ from contracts.data import (
     DatasetLineage,
     QualityReport,
 )
-from data_agent.cleaning import apply_cleaning
+from data_agent.cleaning import CleaningOperation, apply_cleaning
 from data_agent.errors import (
     DataAgentError,
     DataAgentPersistenceError,
@@ -30,7 +33,7 @@ from data_agent.errors import (
     UnsupportedFormatError,
 )
 from data_agent.fingerprint import compute_transform_hash
-from data_agent.gates import evaluate_quality_gates
+from data_agent.gates import evaluate_quality_gates, validate_cleaned_output
 from data_agent.io import load_dataframe, save_dataframe
 from data_agent.profiling import profile_dataframe
 from data_agent.repository import (
@@ -58,6 +61,8 @@ from storage.client import StorageError, get_client, remove_object
 from storage.config import MinioSettings
 
 _POSTGRES_ERRORS = (DatabaseConnectionError, DatabaseConfigurationError)
+
+logger = logging.getLogger(__name__)
 
 
 def prepare_dataset(
@@ -229,7 +234,7 @@ def _process_claimed_request(
 
         # Original profile is informative; gates use post-clean profile.
         try:
-            profile_dataframe(frame)
+            source_profile = profile_dataframe(frame)
         except DatasetProcessingError as exc:
             return _failed_or_error(
                 request,
@@ -240,8 +245,14 @@ def _process_claimed_request(
                 postgres_settings=postgres_settings,
             )
 
+        operations: list[CleaningOperation] = []
         try:
-            cleaned = apply_cleaning(frame, request.cleaning)
+            cleaned = apply_cleaning(
+                frame,
+                request.cleaning,
+                protected_columns=request.quality_gates.require_columns,
+                operations=operations,
+            )
         except (InvalidCleaningConfigError, InvalidValueError) as exc:
             return _failed_or_error(
                 request,
@@ -250,6 +261,41 @@ def _process_claimed_request(
                 message=str(exc),
                 retryable=False,
                 postgres_settings=postgres_settings,
+            )
+        logger.info(
+            "Data Agent cleaning request_id=%s rows=%d->%d columns=%d->%d "
+            "numerical=%s categorical=%s empty_columns=%s constant_columns=%s "
+            "outliers=%s suspicious=%s non_finite=%s operations=[%s]",
+            request.request_id,
+            len(frame),
+            len(cleaned),
+            frame.shape[1],
+            cleaned.shape[1],
+            list(source_profile.numerical_columns),
+            list(source_profile.categorical_columns),
+            list(source_profile.empty_columns),
+            list(source_profile.constant_columns),
+            list(source_profile.outlier_counts),
+            list(source_profile.suspicious_columns),
+            [issue.column for issue in source_profile.quality_report.invalids],
+            "; ".join(str(op) for op in operations),
+        )
+
+        # An unusable result must never be reported as SUCCEEDED.
+        output_issues = validate_cleaned_output(
+            cleaned,
+            source_rows=len(frame),
+            required_columns=request.quality_gates.require_columns,
+        )
+        if output_issues:
+            return _failed_or_error(
+                request,
+                status="FAILED",
+                code=output_issues[0].code,
+                message=output_issues[0].message,
+                retryable=False,
+                postgres_settings=postgres_settings,
+                details=_cleaning_failure_details(frame, cleaned, operations),
             )
 
         try:
@@ -417,9 +463,10 @@ def _failed_or_error(
     postgres_settings: PostgresSettings | None,
     quality_report: QualityReport | None = None,
     cause: BaseException | None = None,
+    details: dict[str, str] | None = None,
 ) -> DataAgentResult:
     report = quality_report or _empty_failed_report()
-    details: dict[str, str] = {}
+    details = dict(details) if details else {}
     if cause is not None:
         details["cause_type"] = type(cause).__name__
     result = DataAgentResult(
@@ -437,6 +484,28 @@ def _failed_or_error(
     )
     _persist_failure_result(request, result, report, postgres_settings)
     return result
+
+
+def _cleaning_failure_details(
+    source: pd.DataFrame,
+    cleaned: pd.DataFrame,
+    operations: list[CleaningOperation],
+) -> dict[str, str]:
+    """Structured context for an unusable cleaning result (string values)."""
+    details = {
+        "source_rows": str(len(source)),
+        "source_columns": str(source.shape[1]),
+        "processed_rows": str(len(cleaned)),
+        "processed_columns": str(cleaned.shape[1]),
+        "operations": "; ".join(str(op) for op in operations)[:300] or "none",
+    }
+    null_counts = source.isna().sum()
+    worst = null_counts[null_counts > 0].sort_values(ascending=False).head(5)
+    if len(worst):
+        details["columns_with_most_nulls"] = ", ".join(
+            f"{name}={int(count)}" for name, count in worst.items()
+        )[:200]
+    return details
 
 
 def _persist_failure_result(

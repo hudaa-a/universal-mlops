@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import mlflow
+import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -71,6 +72,62 @@ class ReadyResponse(BaseModel):
     status: str
     model_uri: str | None = None
     error: str | None = None
+
+
+def _signature_column_names(model: Any) -> list[str] | None:
+    """Column names stored on an MLflow pyfunc model, when the signature has them."""
+    metadata = getattr(model, "metadata", None)
+    signature = getattr(metadata, "signature", None) if metadata is not None else None
+    if signature is None:
+        return None
+    schema = getattr(signature, "inputs", None)
+    columns = getattr(schema, "inputs", None)
+    if not columns:
+        return None
+    names: list[str] = []
+    for column in columns:
+        name = getattr(column, "name", None)
+        if not name:
+            return None
+        names.append(str(name))
+    return names
+
+
+def _coerce_predict_frame(frame: pd.DataFrame) -> pd.DataFrame:
+    """Match the feature dtypes the training pipeline was fitted on.
+
+    Continuous columns keep numeric dtype, with ±inf treated as missing.
+    Other columns become object with ``np.nan`` for missing values so
+    ``SimpleImputer`` / ``OneHotEncoder`` see the same missing marker they
+    were fitted with. Raw numeric estimators still receive a numeric frame.
+    """
+    result = pd.DataFrame(index=frame.index)
+    for column in frame.columns:
+        series = frame[column]
+        numeric_dtype = pd.api.types.is_numeric_dtype(series.dtype)
+        if numeric_dtype and not pd.api.types.is_bool_dtype(series.dtype):
+            numeric = pd.to_numeric(series, errors="coerce")
+            values = numeric.to_numpy(dtype=float, na_value=np.nan)
+            result[column] = pd.Series(values, index=frame.index).mask(
+                np.isinf(values), np.nan
+            )
+        else:
+            result[column] = series.astype("object").where(series.notna(), np.nan)
+    return result
+
+
+def _model_input(model: Any, body: PredictRequest) -> Any:
+    """Build the object passed to ``model.predict`` without changing the API."""
+    if body.records is not None:
+        return _coerce_predict_frame(pd.DataFrame(body.records))
+    assert body.instances is not None
+    names = _signature_column_names(model)
+    width_matches = names is not None and all(
+        len(row) == len(names) for row in body.instances
+    )
+    if names and width_matches:
+        return _coerce_predict_frame(pd.DataFrame(body.instances, columns=names))
+    return body.instances
 
 
 def _require_env(name: str) -> str:
@@ -149,12 +206,7 @@ def predict(body: PredictRequest) -> PredictResponse:
             },
         )
     try:
-        if body.records is not None:
-            frame = pd.DataFrame(body.records)
-            preds = _model.predict(frame)
-        else:
-            assert body.instances is not None
-            preds = _model.predict(body.instances)
+        preds = _model.predict(_model_input(_model, body))
     except HTTPException:
         raise
     except Exception as exc:

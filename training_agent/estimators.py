@@ -263,23 +263,102 @@ def build_estimator(
     raise TrainingValidationError(f"Unsupported model_type {model_type!r}.")
 
 
+# Exact label tokens, after normalization. Single-letter ``m`` / ``b`` match
+# the Breast Cancer malignant/benign convention; they are not prefixes.
+_POSITIVE_LABEL_TOKENS = frozenset(
+    {"1", "true", "yes", "y", "positive", "malignant", "m"}
+)
+_NEGATIVE_LABEL_TOKENS = frozenset(
+    {"0", "false", "no", "n", "negative", "benign", "b"}
+)
+
+
+def _class_values(y_true: np.ndarray) -> list[Any]:
+    """Distinct labels in first-seen order, as plain Python values."""
+    values: list[Any] = []
+    for item in np.asarray(y_true).reshape(-1).tolist():
+        if item not in values:
+            values.append(item)
+    return values
+
+
+def _label_token(value: Any) -> str:
+    if isinstance(value, (bool, np.bool_)):
+        return "true" if bool(value) else "false"
+    if isinstance(value, (int, np.integer)):
+        return str(int(value))
+    if isinstance(value, (float, np.floating)) and np.isfinite(value):
+        number = float(value)
+        if number.is_integer():
+            return str(int(number))
+    return str(value).strip().lower()
+
+
+def _as_sort_number(value: Any) -> float | None:
+    if isinstance(value, (bool, np.bool_)):
+        return None
+    if isinstance(value, (int, np.integer, float, np.floating)):
+        number = float(value)
+        if np.isfinite(number):
+            return number
+    return None
+
+
+def select_binary_pos_label(y_true: np.ndarray) -> Any:
+    """Choose a reproducible positive label for binary classification metrics.
+
+    Integer ``1``, boolean ``True``, and tokens such as ``yes`` or ``M`` are
+    preferred. Other numeric pairs use the larger value. Remaining pairs use
+    the lexicographically last label. The returned value is one of the
+    original labels, not an encoded code.
+    """
+    values = _class_values(y_true)
+    if len(values) != 2:
+        raise TrainingValidationError(
+            "Binary positive-label selection requires exactly two classes."
+        )
+    tokens = {value: _label_token(value) for value in values}
+    positives = [
+        value for value, token in tokens.items() if token in _POSITIVE_LABEL_TOKENS
+    ]
+    if len(positives) == 1:
+        return positives[0]
+    negatives = [
+        value for value, token in tokens.items() if token in _NEGATIVE_LABEL_TOKENS
+    ]
+    if len(negatives) == 1:
+        return next(value for value in values if value not in negatives)
+    numbers = [_as_sort_number(value) for value in values]
+    if all(number is not None for number in numbers):
+        return values[int(np.argmax(np.asarray(numbers, dtype=float)))]
+    return sorted(values, key=str)[-1]
+
+
 def compute_metrics(
     task_type: str,
     y_true: np.ndarray,
     y_pred: np.ndarray,
 ) -> dict[str, float]:
-    """Compute evaluation metrics for classification or regression."""
+    """Compute evaluation metrics for classification or regression.
+
+    Binary metrics use :func:`select_binary_pos_label` instead of assuming
+    that the positive class is the integer ``1``. Multiclass and single-class
+    evaluation sets use a weighted average. Predictions are compared in their
+    original label space.
+    """
     if task_type == "classification":
-        average = "binary" if len(np.unique(y_true)) <= 2 else "weighted"
+        classes = _class_values(y_true)
+        score_kwargs: dict[str, Any] = {"zero_division": 0}
+        if len(classes) == 2:
+            score_kwargs["average"] = "binary"
+            score_kwargs["pos_label"] = select_binary_pos_label(y_true)
+        else:
+            score_kwargs["average"] = "weighted"
         return {
             "accuracy": float(accuracy_score(y_true, y_pred)),
-            "precision": float(
-                precision_score(y_true, y_pred, average=average, zero_division=0)
-            ),
-            "recall": float(
-                recall_score(y_true, y_pred, average=average, zero_division=0)
-            ),
-            "f1": float(f1_score(y_true, y_pred, average=average, zero_division=0)),
+            "precision": float(precision_score(y_true, y_pred, **score_kwargs)),
+            "recall": float(recall_score(y_true, y_pred, **score_kwargs)),
+            "f1": float(f1_score(y_true, y_pred, **score_kwargs)),
         }
 
     mse = float(mean_squared_error(y_true, y_pred))
