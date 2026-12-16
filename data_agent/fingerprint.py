@@ -9,7 +9,7 @@ from typing import Any
 from contracts.data import CleaningConfig, QualityGates
 
 # Bump when cleaning/profiling semantics change in a breaking way.
-DATA_AGENT_VERSION = "1.0.0"
+DATA_AGENT_VERSION = "1.1.0"
 
 
 def _canonical_json(payload: dict[str, Any]) -> str:

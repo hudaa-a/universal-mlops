@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-TRAINING_AGENT_VERSION = "1.0.0"
+TRAINING_AGENT_VERSION = "1.1.0"
 
 ARTIFACT_PATH = "model"
 CANDIDATE_ALIAS = "candidate"

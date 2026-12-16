@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 from uuid import UUID
 
+import numpy as np
 import pandas as pd
 
 from contracts.common import DatasetSchema
@@ -133,11 +134,41 @@ def validate_frame_against_request(
         raise TrainingValidationError(
             f"target_column {target!r} contains null values."
         )
+    _validate_target(frame[target], target, request.task_type)
     if len(frame) < 4:
         raise TrainingValidationError(
             "Processed dataset must contain at least 4 rows for train/test split."
         )
     return features, target
+
+
+def _validate_target(series: pd.Series, target: str, task_type: str) -> None:
+    """Check the target without treating it as an input feature."""
+    if task_type == "regression":
+        numeric_dtype = pd.api.types.is_numeric_dtype(series.dtype)
+        if not numeric_dtype or pd.api.types.is_bool_dtype(series.dtype):
+            raise TrainingValidationError(
+                f"Regression target {target!r} must be numeric."
+            )
+        values = pd.to_numeric(series, errors="coerce").to_numpy(
+            dtype=float, na_value=np.nan
+        )
+        if bool(np.isinf(values).any()):
+            raise TrainingValidationError(
+                f"Regression target {target!r} contains non-finite values."
+            )
+        return
+    try:
+        class_count = int(series.nunique(dropna=True))
+    except TypeError as exc:
+        raise TrainingValidationError(
+            f"Classification target {target!r} contains values that cannot "
+            "be used as class labels."
+        ) from exc
+    if class_count < 2:
+        raise TrainingValidationError(
+            f"Classification target {target!r} must contain at least two classes."
+        )
 
 
 def resolve_source_checksum(

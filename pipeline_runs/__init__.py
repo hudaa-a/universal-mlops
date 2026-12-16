@@ -7,8 +7,8 @@ Public API
 ``list_pipeline_runs(...) -> list[StoredPipelineRun]``
 
 Orchestration remains in ``orchestration.run_pipeline``. Quality Gate
-persistence stays in ``quality_gate`` (sql/003). Human Approval is out of
-scope.
+persistence stays in ``quality_gate`` (sql/003). A release-eligible
+SUCCEEDED run then calls ``human_approval.create_approval_request``.
 """
 
 from pipeline_runs.errors import (

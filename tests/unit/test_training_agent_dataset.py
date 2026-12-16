@@ -175,3 +175,36 @@ def test_validate_frame_too_small():
     )
     with pytest.raises(TrainingValidationError, match="at least 4 rows"):
         validate_frame_against_request(frame, request)
+
+
+def test_validate_string_target_and_single_class():
+    schema = DatasetSchema(
+        columns=[
+            ColumnSchema(name="age", dtype="float", nullable=False),
+            ColumnSchema(name="label", dtype="string", nullable=False),
+        ],
+        row_count=4,
+    )
+    request = _request(dataset_schema=schema, target_column="label")
+    frame = pd.DataFrame({"age": [1, 2, 3, 4], "label": ["yes", "yes", "yes", "yes"]})
+    with pytest.raises(TrainingValidationError, match="at least two classes"):
+        validate_frame_against_request(frame, request)
+
+
+def test_validate_regression_rejects_non_numeric_target():
+    schema = DatasetSchema(
+        columns=[
+            ColumnSchema(name="age", dtype="float", nullable=False),
+            ColumnSchema(name="label", dtype="string", nullable=False),
+        ],
+        row_count=4,
+    )
+    request = _request(
+        dataset_schema=schema,
+        target_column="label",
+        task_type="regression",
+        model_type="LinearRegression",
+    )
+    frame = pd.DataFrame({"age": [1, 2, 3, 4], "label": ["a", "b", "a", "b"]})
+    with pytest.raises(TrainingValidationError, match="must be numeric"):
+        validate_frame_against_request(frame, request)

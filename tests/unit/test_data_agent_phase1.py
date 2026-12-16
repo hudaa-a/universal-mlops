@@ -345,7 +345,7 @@ def test_transform_hash_changes_with_config():
         output_format="csv",
     )
     assert base != other
-    assert DATA_AGENT_VERSION == "1.0.0"
+    assert DATA_AGENT_VERSION == "1.1.0"
 
 
 def test_transform_hash_changes_with_format():
