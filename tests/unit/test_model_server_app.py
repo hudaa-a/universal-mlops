@@ -118,6 +118,27 @@ def test_predict_pipeline_records_and_instances(app_module, monkeypatch, tmp_pat
     assert by_records.json()["model_uri"] == "runs:/dummy/model"
 
 
+def test_coerce_keeps_integral_columns_as_int64(app_module):
+    import numpy as np
+    import pandas as pd
+
+    frame = pd.DataFrame(
+        {
+            "age": [40, 41],
+            "income": [40.0, 50.0],
+            "score": [1.5, 2.0],
+            "missing": [1.0, None],
+            "infinite": [1.0, np.inf],
+        }
+    )
+    result = app_module._coerce_predict_frame(frame)
+    assert str(result["age"].dtype) == "int64"
+    assert str(result["income"].dtype) == "int64"
+    assert result["score"].dtype.kind == "f"
+    assert result["missing"].dtype.kind == "f"
+    assert result["infinite"].isna().iloc[1]
+
+
 def test_predict_validation_requires_one_payload(app_module, monkeypatch):
     class _Model:
         def predict(self, data):

@@ -108,9 +108,14 @@ def _coerce_predict_frame(frame: pd.DataFrame) -> pd.DataFrame:
         if numeric_dtype and not pd.api.types.is_bool_dtype(series.dtype):
             numeric = pd.to_numeric(series, errors="coerce")
             values = numeric.to_numpy(dtype=float, na_value=np.nan)
-            result[column] = pd.Series(values, index=frame.index).mask(
-                np.isinf(values), np.nan
+            masked = pd.Series(values, index=frame.index).mask(np.isinf(values), np.nan)
+            # Integer signatures reject float64. Keep int64 only when every
+            # value is a finite integer; missing or fractional values stay float.
+            integral = masked.notna().all() and bool(
+                np.isfinite(masked.to_numpy(dtype=float)).all()
+                and np.equal(np.mod(masked.to_numpy(dtype=float), 1), 0).all()
             )
+            result[column] = masked.astype("int64") if integral else masked
         else:
             result[column] = series.astype("object").where(series.notna(), np.nan)
     return result

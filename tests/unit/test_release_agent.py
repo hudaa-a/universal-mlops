@@ -321,12 +321,18 @@ def test_get_kube_settings_from_env(monkeypatch):
         "http://host.minikube.internal:5000",
     )
     monkeypatch.delenv("RELEASE_K8S_HOST_ALIAS_IP", raising=False)
+    monkeypatch.delenv("RELEASE_K8S_ROLLOUT_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("RELEASE_K8S_VERIFY_HEALTH", raising=False)
+    monkeypatch.delenv("RELEASE_K8S_PREDICT_PAYLOAD", raising=False)
     settings = get_kube_settings()
     assert settings.namespace == "ns-a"
     assert settings.dry_run is True
     assert settings.container_image == "img:1"
     assert settings.mlflow_tracking_uri == "http://host.minikube.internal:5000"
     assert settings.host_alias_ip is None
+    assert settings.rollout_timeout_seconds == 120
+    assert settings.verify_health is True
+    assert settings.predict_payload is None
 
 
 def test_get_kube_settings_host_alias_empty_is_none(monkeypatch):

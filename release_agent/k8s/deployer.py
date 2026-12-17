@@ -51,17 +51,41 @@ class Deployer(Protocol):
     ) -> DeployOutcome:
         """Roll back to the previous (or specified) revision."""
 
+    def wait_for_rollout(self, deployment_name: str) -> None:
+        """Block until the deployment rollout succeeds.
+
+        Raise ``ReleaseDeployError`` on timeout, a failed rollout, or a
+        subprocess error. A successful ``apply`` does not call this.
+        """
+
 
 class InMemoryDeployer:
     """Test double that records applies/rollbacks without touching a cluster."""
 
-    def __init__(self, *, fail_on_apply: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        fail_on_apply: bool = False,
+        fail_on_rollout: bool = False,
+        rollout_timeout: bool = False,
+        fail_on_rollback: bool = False,
+        rollout_failures: int | None = None,
+    ) -> None:
         self.fail_on_apply = fail_on_apply
+        self.rollout_timeout = rollout_timeout
+        self.fail_on_rollback = fail_on_rollback
         self.applies: list[list[dict[str, Any]]] = []
         self.rollbacks: list[str] = []
+        self.rollout_checks: list[str] = []
         self._revision = 0
         self._names: set[str] = set()
         self.namespace = "mlops-release"
+        if rollout_failures is not None:
+            self.rollout_failures_left = rollout_failures
+        elif fail_on_rollout or rollout_timeout:
+            self.rollout_failures_left = 1
+        else:
+            self.rollout_failures_left = 0
 
     def current_revision(self, deployment_name: str) -> str | None:
         if deployment_name not in self._names or self._revision <= 0:
@@ -98,6 +122,10 @@ class InMemoryDeployer:
         previous_revision: str | None = None,
     ) -> DeployOutcome:
         self.rollbacks.append(deployment_name)
+        if self.fail_on_rollback:
+            raise ReleaseDeployError(
+                f"Simulated rollback failure for {deployment_name}."
+            )
         target = previous_revision or str(max(self._revision - 1, 0))
         self._revision = int(target) if target.isdigit() else self._revision
         return DeployOutcome(
@@ -106,6 +134,19 @@ class InMemoryDeployer:
             revision=str(self._revision),
             previous_revision=None,
             details={"mode": "in_memory_rollback"},
+        )
+
+    def wait_for_rollout(self, deployment_name: str) -> None:
+        self.rollout_checks.append(deployment_name)
+        if self.rollout_failures_left <= 0:
+            return
+        self.rollout_failures_left -= 1
+        if self.rollout_timeout:
+            raise ReleaseDeployError(
+                f"Rollout timed out for deployment/{deployment_name}."
+            )
+        raise ReleaseDeployError(
+            f"Rollout failed for deployment/{deployment_name}."
         )
 
 
@@ -176,6 +217,26 @@ class KubectlDeployer:
             details={"tool": "kubectl", "action": "rollback"},
         )
 
+    def wait_for_rollout(self, deployment_name: str) -> None:
+        name = deployment_name.strip()
+        if not name:
+            raise ReleaseDeployError(
+                "deployment name is required for rollout status."
+            )
+        timeout = int(self.settings.rollout_timeout_seconds)
+        args = self._base_args() + [
+            "rollout",
+            "status",
+            f"deployment/{name}",
+            f"--timeout={timeout}s",
+        ]
+        # Outlive kubectl's own --timeout so a hung client is still bounded.
+        self._run(
+            args,
+            failure="kubectl rollout status failed.",
+            timeout=float(timeout) + 15.0,
+        )
+
     def _base_args(self) -> list[str]:
         args = ["kubectl"]
         if self.settings.kubeconfig_path:
@@ -212,6 +273,7 @@ class KubectlDeployer:
         failure: str,
         input_text: str | None = None,
         check: bool = True,
+        timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
         env = None
         extra = self.settings.client_env()
@@ -219,23 +281,37 @@ class KubectlDeployer:
             import os
 
             env = {**os.environ, **extra}
+        runner_kwargs: dict[str, Any] = {
+            "input": input_text,
+            "text": True,
+            "capture_output": True,
+            "env": env,
+            "check": False,
+        }
+        if timeout is not None:
+            runner_kwargs["timeout"] = timeout
         try:
-            completed = self._runner(
-                args,
-                input=input_text,
-                text=True,
-                capture_output=True,
-                env=env,
-                check=False,
-            )
+            completed = self._runner(args, **runner_kwargs)
         except FileNotFoundError as exc:
             raise ReleaseDeployError(
                 "kubectl is not available on PATH for the Release Agent."
+            ) from exc
+        except subprocess.TimeoutExpired as exc:
+            raise ReleaseDeployError(
+                f"{failure} Timed out after {timeout}s."
             ) from exc
         except Exception as exc:
             raise ReleaseDeployError(failure) from exc
 
         if check and getattr(completed, "returncode", 1) != 0:
-            stderr = getattr(completed, "stderr", "") or ""
+            stderr = _safe_process_text(getattr(completed, "stderr", "") or "")
             raise ReleaseDeployError(f"{failure} {stderr}".strip())
         return completed
+
+
+def _safe_process_text(text: str, *, limit: int = 400) -> str:
+    """Keep kubectl diagnostics short and free of embedded newlines."""
+    cleaned = " ".join(text.split())
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[:limit] + "…"

@@ -145,7 +145,7 @@ Dataset upload
     → QA Agent (evaluate_qa)
     → Quality Gate (release_eligible?)
     → Human Approval (PENDING → APPROVED | REJECTED)
-    → Release Agent (kubectl apply)
+    → Release Agent (kubectl apply, rollout status, optional /ready)
     → Kubernetes model-server (/ready, /predict)
 ```
 
@@ -157,6 +157,36 @@ Dataset upload
 - `release_eligible=true` → operator may create an approval request.
 - **APPROVED** (persisted) is required before `release_model`; approval alone does **not** deploy.
 - CI builds/tests only — **never deploys**.
+
+### Release Agent lifecycle
+
+`release_model` stays a library. There is no release HTTP route and no Streamlit button.
+
+1. Validate the request, the persisted Quality Gate, and the persisted **APPROVED** decision (`require_persisted_authorization=True` by default). PENDING, REJECTED, and a client-only approval stop here.
+2. Verify the MLflow run (and the registry version when both name and version are set).
+3. Render a Deployment and a ClusterIP Service. The image is `RELEASE_K8S_CONTAINER_IMAGE` (default `mlops-model-server:local`). Manifests do not contain registry credentials or `imagePullSecrets`.
+4. `kubectl apply`. Exit code 0 is not treated as a ready release.
+5. Unless `RELEASE_K8S_DRY_RUN` is set, `kubectl rollout status deployment/<generated-name> --timeout=<RELEASE_K8S_ROLLOUT_TIMEOUT_SECONDS>` (default 120). The subprocess timeout is that value plus 15 seconds.
+6. When health checks are enabled (default) and the deployer is `KubectlDeployer`, `GET /ready` goes through `kubectl get --raw` on the Service proxy. The agent does not call the ClusterIP on localhost. `/predict` runs only when `RELEASE_K8S_PREDICT_PAYLOAD` (or the `predict_payload` argument) supplies `records` or `instances`. No generic payload exists, because signatures differ.
+7. The `champion` alias is set only after those checks. A promotion failure rolls the Deployment back.
+
+Rollback is attempted only when a previous revision was recorded, except promotion failure, which keeps the previous undo policy even on a first deployment. The undo result is checked; outside dry-run, the agent also waits for that rollout. A first deployment that fails rollout or health reports the failure and does not claim a rollback. `ReleaseResult.rolled_back` means the rollback command and its confirmation succeeded. `rollback_attempted` records the attempt separately. `container_image` is the image written into the manifest.
+
+`InMemoryDeployer` exercises this control flow without a cluster. Its `rollout_verified=true` value means the test double accepted the wait, not that a Pod is Ready. An in-memory deployer does not set `health_check_passed`.
+
+| Check | Evidence in this repository |
+|---|---|
+| Authorization, manifests, fake `kubectl`, rollout and health failures | Unit tests |
+| Live MLflow plus in-memory deploy | Integration tests (`InMemoryDeployer`) |
+| Real Minikube rollout, `/ready`, `/predict` | One local run with `KubectlDeployer` in `mlops-release-test` |
+
+That Minikube run applied the generated Deployment with the real kubectl deployer. Rollout, `GET /ready`, and `POST /predict` succeeded. Cold model loading took about 3.5 minutes, so the default 120-second rollout timeout was not enough for that first start; the successful confirmation used a longer timeout. On that cluster, CoreDNS did not resolve `host.minikube.internal`, so the optional host alias was set for the test only. The code default remains unset. No registered model version existed, so the champion alias was not promoted. A live rollback was not exercised.
+
+Focused tests:
+
+```powershell
+python -m pytest tests/unit/test_release_agent.py tests/unit/test_release_agent_authorization.py tests/unit/test_kubectl_deployer.py tests/unit/test_release_rollout_health.py tests/unit/test_model_server_app.py -q --tb=short
+```
 
 ---
 
