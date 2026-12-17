@@ -2,7 +2,7 @@
 
 Training may assign ``candidate``. Only the Release Agent may set
 ``champion`` after Quality Gate eligibility, human approval, and a
-successful Kubernetes apply.
+successful rollout (and health checks, when they are enabled).
 """
 
 from __future__ import annotations

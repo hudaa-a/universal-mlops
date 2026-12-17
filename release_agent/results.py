@@ -39,8 +39,13 @@ class ReleaseResult(BaseModel):
     deployment_target: str | None = None
     deployment_name: str | None = None
     namespace: str | None = None
+    container_image: str | None = None
     revision: str | None = None
     previous_revision: str | None = None
+    rollout_verified: bool | None = None
+    health_check_passed: bool | None = None
+    predict_check_passed: bool | None = None
+    rollback_attempted: bool = False
     rolled_back: bool = False
     artifact_path: str | None = None
     promoted_alias: str | None = None
@@ -76,7 +81,22 @@ class ReleaseResult(BaseModel):
                 )
             if self.phase != "COMPLETED":
                 raise ValueError("SUCCEEDED ReleaseResult requires phase=COMPLETED.")
+            if (
+                self.rollout_verified is False
+                or self.health_check_passed is False
+                or self.predict_check_passed is False
+            ):
+                raise ValueError(
+                    "SUCCEEDED ReleaseResult cannot record a failed "
+                    "rollout or health check."
+                )
+            if self.rollback_attempted or self.rolled_back:
+                raise ValueError(
+                    "SUCCEEDED ReleaseResult cannot record a rollback."
+                )
             return self
+        if self.rolled_back and not self.rollback_attempted:
+            raise ValueError("rolled_back requires rollback_attempted.")
         if self.error is None:
             raise ValueError(f"{self.status} ReleaseResult requires error.")
         return self

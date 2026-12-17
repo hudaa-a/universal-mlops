@@ -27,5 +27,13 @@ class ReleaseDeployError(ReleaseAgentError):
     """Kubernetes deploy or rollback failed."""
 
 
+class ReleaseReadinessError(ReleaseDeployError):
+    """The model server did not become ready after rollout."""
+
+
+class ReleaseInferenceError(ReleaseDeployError):
+    """The optional prediction check failed after the server was ready."""
+
+
 class ReleaseConfigurationError(ReleaseAgentError):
     """Kubernetes / release configuration is missing or invalid."""

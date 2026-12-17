@@ -15,7 +15,7 @@ Security
 --------
 - Only this package may talk to Kubernetes.
 - No deploy without Quality Gate eligibility and explicit human approval.
-- Champion alias is set only after a successful deploy.
+- Champion alias is set only after a successful rollout and health check.
 """
 
 from release_agent.errors import (

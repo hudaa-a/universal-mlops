@@ -22,6 +22,36 @@ http://host.minikube.internal:5000
 ```
 
 Set `RELEASE_MLFLOW_TRACKING_URI` accordingly before `release_model`.
+`http://127.0.0.1:5000` reaches MLflow on the host, not from a Pod.
+
+## Image reference
+
+`RELEASE_K8S_CONTAINER_IMAGE` defaults to `mlops-model-server:local` with
+`imagePullPolicy: IfNotPresent`. A local Minikube node does not see the host
+Docker images; load the image with `minikube image build` or `minikube image load`.
+
+A public GHCR tag can be passed as the same variable, for example
+`ghcr.io/<owner>/universal-mlops/mlops-model-server:<git-sha>`. The manifests
+do not add `imagePullSecrets` and do not contain registry tokens. A private
+package will not pull until a secret is created outside this agent.
+
+## What the Release Agent checks
+
+After `kubectl apply`, the agent waits for `kubectl rollout status` (default
+120s, `RELEASE_K8S_ROLLOUT_TIMEOUT_SECONDS`). It then probes `GET /ready`
+through the Kubernetes API service proxy. `POST /predict` is optional and
+requires an explicit JSON payload (`records` or `instances`); the agent cannot
+invent one for every model.
+
+These checks are unit-tested with a fake kubectl runner and a fake HTTP
+transport. One local Minikube run also executed them with `KubectlDeployer`:
+rollout, `GET /ready`, and `POST /predict` succeeded in `mlops-release-test`.
+Cold loading of that model took about 3.5 minutes, so the 120-second default
+was not enough for the first start. That cluster did not resolve
+`host.minikube.internal` from a Pod until the optional host alias was set;
+leave `RELEASE_K8S_HOST_ALIAS_IP` unset where CoreDNS already resolves the
+name. Champion promotion did not run because the candidate had no registered
+model version. Live rollback was not tested.
 
 ### DNS: CoreDNS preferred, optional host alias
 
